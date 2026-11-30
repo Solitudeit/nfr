@@ -629,7 +629,7 @@ async function handleLogout() {
 }
 
 .app-content.has-bottom-nav .content-container {
-  padding: 16px 14px calc(98px + env(safe-area-inset-bottom));
+  padding: 16px 14px calc(116px + env(safe-area-inset-bottom));
 }
 
 /* Frosted Glass Floating Capsule Dock / Classic Docked Bar */

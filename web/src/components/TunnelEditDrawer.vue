@@ -142,7 +142,12 @@ watch(
     conflictState.value = null
     const rr = parsePortRangeText(val)
     if (!rr.error) {
-      if (leaseID.value && (rr.start !== leasedStart.value || rr.end !== leasedEnd.value)) {
+      if (
+        leaseID.value &&
+        leasedStart.value !== null &&
+        leasedEnd.value !== null &&
+        (rr.end < leasedStart.value || rr.start > leasedEnd.value)
+      ) {
         clearLease()
       }
       if (!localRangeTouched.value) {
@@ -156,12 +161,20 @@ watch(
 
 function handleLocalRangeInput(val: string) {
   form.local_range = val
+  const lr = parsePortRangeText(val)
   const rr = parsePortRangeText(form.remote_range)
   if (!val.trim() || (!rr.error && val.trim() === `${rr.start}-${rr.end}`)) {
     localRangeTouched.value = false
     return
   }
   localRangeTouched.value = true
+  // Keep remote span in sync with local span when user edits local port count
+  if (!lr.error && !rr.error && rr.count !== lr.count) {
+    const nextEnd = rr.start + lr.count - 1
+    if (nextEnd <= 65535) {
+      form.remote_range = `${rr.start}-${nextEnd}`
+    }
+  }
 }
 
 function parseLocalStart(raw: string, span: number): { start: number; error?: string } {
@@ -198,8 +211,9 @@ async function handleAllocate() {
       network: form.type === 'udp' ? 'udp' : 'tcp',
     }
     if (portMode.value === 'range') {
+      const lr = parsePortRangeText(form.local_range)
       const rr = parsePortRangeText(form.remote_range)
-      const cnt = !rr.error ? rr.count : 10
+      const cnt = (!lr.error ? lr.count : 0) || (!rr.error ? rr.count : 10)
       body.count = Math.min(MAX_PORT_RANGE_SPAN, Math.max(2, cnt))
     }
     const res = await apiRequest<AllocateResponse>('/ports/allocate', {
@@ -277,7 +291,12 @@ async function handleSave() {
     remotePort = rr.start
     remotePortEnd = rr.end
     localPort = lr.start
-    if (leaseID.value && rr.start === leasedStart.value && rr.end === leasedEnd.value) {
+    if (
+      leaseID.value &&
+      leasedStart.value !== null &&
+      leasedEnd.value !== null &&
+      !(rr.end < leasedStart.value || rr.start > leasedEnd.value)
+    ) {
       useLease = leaseID.value
     }
   } else {
@@ -364,6 +383,20 @@ async function handleSave() {
         </NFormItem>
 
         <template v-if="form.type !== 'http' && portMode === 'range'">
+          <div class="pair-row">
+            <NFormItem label="本地地址 *">
+              <NInput v-model:value="form.local_host" placeholder="127.0.0.1" />
+            </NFormItem>
+            <NFormItem label="本地端口范围 *">
+              <NInput
+                :value="form.local_range"
+                placeholder="如 2333-2360"
+                class="nfr-mono"
+                @update:value="handleLocalRangeInput"
+              />
+            </NFormItem>
+          </div>
+
           <NFormItem label="远程端口范围 *">
             <div class="port-row">
               <NInput
@@ -376,20 +409,6 @@ async function handleSave() {
               </NButton>
             </div>
           </NFormItem>
-
-          <div class="pair-row">
-            <NFormItem label="本地地址 *">
-              <NInput v-model:value="form.local_host" placeholder="127.0.0.1" />
-            </NFormItem>
-            <NFormItem label="本地端口范围 *">
-              <NInput
-                :value="form.local_range"
-                placeholder="自动匹配远程"
-                class="nfr-mono"
-                @update:value="handleLocalRangeInput"
-              />
-            </NFormItem>
-          </div>
         </template>
 
         <template v-else>

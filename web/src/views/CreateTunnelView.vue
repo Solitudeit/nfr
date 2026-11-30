@@ -61,6 +61,7 @@ const form = reactive({
 })
 
 const localRangeTouched = ref(false)
+const remoteRangeTouched = ref(false)
 const errors = reactive<Record<string, string>>({})
 const leaseID = ref('')
 const leasedStart = ref<number | null>(null)
@@ -82,6 +83,12 @@ const serverDomain = computed(() => (dashStore.settings?.domain || '').trim())
 const httpUsesDomain = computed(
   () => mode.value === 'single' && form.type === 'http' && Boolean(serverDomain.value || form.primary_host.trim())
 )
+
+const parsedLocalRange = computed(() => {
+  if (mode.value !== 'range') return null
+  if (!form.local_range.trim()) return null
+  return parsePortRangeText(form.local_range)
+})
 
 const parsedRemoteRange = computed(() => {
   if (mode.value !== 'range') return null
@@ -160,6 +167,8 @@ function clearConflict() {
 watch(mode, (next) => {
   clearLease()
   clearConflict()
+  localRangeTouched.value = false
+  remoteRangeTouched.value = false
   for (const k of Object.keys(errors)) delete errors[k]
   if (next === 'range' && form.type === 'http') {
     form.type = 'tcp'
@@ -190,54 +199,83 @@ watch(
   }
 )
 
-watch(
-  () => form.remote_range,
-  (val) => {
-    clearConflict()
-    const parsed = parsePortRangeText(val)
-    if (!parsed.error) {
-      if (
-        leaseID.value &&
-        (parsed.start !== leasedStart.value || parsed.end !== leasedEnd.value)
-      ) {
-        clearLease()
-      }
-      if (!localRangeTouched.value) {
-        form.local_range = `${parsed.start}-${parsed.end}`
-        delete errors.local_range
-      }
-      delete errors.remote_range
-    } else if (!val.trim()) {
-      clearLease()
-      if (!localRangeTouched.value) {
-        form.local_range = ''
-      }
-    } else {
-      clearLease()
-    }
-  }
-)
-
 function handleLocalRangeInput(val: string) {
   form.local_range = val
-  if (!val.trim()) {
+  clearConflict()
+  const trimmed = val.trim()
+  if (!trimmed) {
     localRangeTouched.value = false
-    return
-  }
-  const rr = parsedRemoteRange.value
-  if (rr && !rr.error && val.trim() === `${rr.start}-${rr.end}`) {
-    localRangeTouched.value = false
+    if (!remoteRangeTouched.value) {
+      form.remote_range = ''
+      clearLease()
+    }
     return
   }
   localRangeTouched.value = true
+  const parsed = parsePortRangeText(trimmed)
+  if (!parsed.error) {
+    delete errors.local_range
+    if (!remoteRangeTouched.value) {
+      form.remote_range = `${parsed.start}-${parsed.end}`
+      delete errors.remote_range
+      clearLease()
+    } else {
+      // If user already had a remote range with a different span (e.g. clicked
+      // "获取空闲端口段" earlier), auto-adjust remote end to match local span
+      // instead of telling the user to shrink their local ports!
+      const curR = parsePortRangeText(form.remote_range)
+      if (!curR.error && curR.count !== parsed.count) {
+        const nextEnd = curR.start + parsed.count - 1
+        if (nextEnd <= 65535) {
+          form.remote_range = `${curR.start}-${nextEnd}`
+          delete errors.remote_range
+        }
+      }
+    }
+  }
 }
 
-function resyncLocalRange() {
-  localRangeTouched.value = false
-  const rr = parsedRemoteRange.value
-  if (rr && !rr.error) {
-    form.local_range = `${rr.start}-${rr.end}`
-    delete errors.local_range
+function handleRemoteRangeInput(val: string) {
+  form.remote_range = val
+  clearConflict()
+  const trimmed = val.trim()
+  if (!trimmed) {
+    remoteRangeTouched.value = false
+    clearLease()
+    if (!localRangeTouched.value) {
+      form.local_range = ''
+    }
+    return
+  }
+  const lr = parsedLocalRange.value
+  remoteRangeTouched.value = !(lr && !lr.error && trimmed === `${lr.start}-${lr.end}`)
+  const parsed = parsePortRangeText(trimmed)
+  if (!parsed.error) {
+    if (
+      leaseID.value &&
+      leasedStart.value !== null &&
+      leasedEnd.value !== null &&
+      (parsed.end < leasedStart.value || parsed.start > leasedEnd.value)
+    ) {
+      clearLease()
+    }
+    if (!localRangeTouched.value) {
+      form.local_range = `${parsed.start}-${parsed.end}`
+      delete errors.local_range
+    }
+    delete errors.remote_range
+  } else {
+    clearLease()
+  }
+}
+
+function resyncRemoteToLocal() {
+  remoteRangeTouched.value = false
+  const lr = parsedLocalRange.value
+  if (lr && !lr.error) {
+    form.remote_range = `${lr.start}-${lr.end}`
+    delete errors.remote_range
+    clearLease()
   }
 }
 
@@ -249,8 +287,9 @@ async function handleAllocatePort() {
       network: form.type === 'udp' ? 'udp' : 'tcp',
     }
     if (mode.value === 'range') {
-      const parsed = parsedRemoteRange.value
-      const cnt = parsed && !parsed.error ? parsed.count : 10
+      const lr = parsedLocalRange.value
+      const rr = parsedRemoteRange.value
+      const cnt = (lr && !lr.error ? lr.count : 0) || (rr && !rr.error ? rr.count : 10)
       body.count = Math.min(MAX_PORT_RANGE_SPAN, Math.max(2, cnt))
     }
     const res = await apiRequest<AllocateResponse>('/ports/allocate', {
@@ -264,6 +303,7 @@ async function handleAllocatePort() {
     if (mode.value === 'range') {
       const end = res.port_end && res.port_end > res.port ? res.port_end : res.port
       form.remote_range = `${res.port}-${end}`
+      remoteRangeTouched.value = true
       if (!localRangeTouched.value) {
         form.local_range = `${res.port}-${end}`
       }
@@ -287,6 +327,7 @@ function applySuggestedRange() {
   if (!c || !c.suggestedStart) return
   if (mode.value === 'range' && c.suggestedEnd && c.suggestedEnd > c.suggestedStart) {
     form.remote_range = `${c.suggestedStart}-${c.suggestedEnd}`
+    remoteRangeTouched.value = true
     if (!localRangeTouched.value) {
       form.local_range = `${c.suggestedStart}-${c.suggestedEnd}`
     }
@@ -323,15 +364,35 @@ function validate(): boolean {
       errors.remote_port = '未配置域名时请填写远程端口，或点击「获取空闲端口」'
     }
   } else {
-    const rr = parsePortRangeText(form.remote_range)
-    if (rr.error) {
-      errors.remote_range = rr.error
-    } else {
-      const span = rr.end - rr.start
-      const lr = parseLocalRangeStart(form.local_range || `${rr.start}-${rr.end}`, span)
-      if (lr.error) {
+    const lrText = form.local_range.trim()
+    const rrText = form.remote_range.trim()
+    const lr = parsePortRangeText(lrText)
+    const rr = parsePortRangeText(rrText)
+
+    if (!lrText && !rrText) {
+      errors.local_range = '请先填写本地端口范围，例如 5244-5255（上限 100 个端口）'
+      errors.remote_range = '请填写远程端口范围，或点击「获取空闲端口段」'
+    } else if (lrText && lr.error) {
+      // Allow single starting port in local_range only when remote_range is valid
+      if (!rr.error) {
+        const lStart = parseLocalRangeStart(lrText, rr.end - rr.start)
+        if (lStart.error) {
+          errors.local_range = lStart.error
+        }
+      } else {
         errors.local_range = lr.error
       }
+    } else if (rr.error) {
+      errors.remote_range = rr.error
+    } else if (!lr.error && rr.count !== lr.count) {
+      const suggestEnd = rr.start + lr.count - 1
+      errors.remote_range =
+        suggestEnd <= 65535
+          ? `远程端口数量（${rr.count} 个）需与本地端口数量（${lr.count} 个）一致，可点击「获取空闲端口段」分配 ${lr.count} 个端口，或改为 ${rr.start}-${suggestEnd}`
+          : `远程端口数量（${rr.count} 个）需与本地端口数量（${lr.count} 个）一致，请点击「获取空闲端口段」分配 ${lr.count} 个端口`
+    } else if (!lrText && !rr.error) {
+      // User only filled remote_range -> auto-match local_range
+      form.local_range = `${rr.start}-${rr.end}`
     }
   }
 
@@ -371,7 +432,12 @@ async function handleSubmit() {
       remotePort = rr.start
       remotePortEnd = rr.end
       localAddr = formatLocalHostPort(form.local_host, lr.start)
-      if (leaseID.value && rr.start === leasedStart.value && rr.end === leasedEnd.value) {
+      if (
+        leaseID.value &&
+        leasedStart.value !== null &&
+        leasedEnd.value !== null &&
+        !(rr.end < leasedStart.value || rr.start > leasedEnd.value)
+      ) {
         useLease = leaseID.value
       }
     } else {
@@ -435,6 +501,7 @@ function resetForAnother() {
   form.bandwidth_kb = null
   form.quota_mb = null
   localRangeTouched.value = false
+  remoteRangeTouched.value = false
   clearLease()
   clearConflict()
 }
@@ -617,21 +684,71 @@ function resetForAnother() {
             </NFormItem>
           </template>
 
-          <!-- PORT RANGE MODE FIELDS -->
+          <!-- PORT RANGE MODE FIELDS (Local FIRST, Remote BELOW) -->
           <template v-else>
+            <div class="local-grid">
+              <NFormItem
+                label="本地地址 *"
+                :validation-status="errors.local_host ? 'error' : undefined"
+                :feedback="errors.local_host"
+                data-field="local_host"
+              >
+                <NInput v-model:value="form.local_host" placeholder="如 127.0.0.1" clearable />
+              </NFormItem>
+
+              <NFormItem
+                :validation-status="errors.local_range ? 'error' : undefined"
+                :feedback="errors.local_range"
+                data-field="local_range"
+              >
+                <template #label>
+                  <div class="local-range-label">
+                    <span>本地端口范围 *</span>
+                    <span v-if="!localRangeTouched && form.local_range" class="sync-pill">已自动匹配</span>
+                  </div>
+                </template>
+                <NInput
+                  :value="form.local_range"
+                  placeholder="如 2333-2360（上限 100 端口）"
+                  clearable
+                  class="nfr-mono"
+                  @update:value="handleLocalRangeInput"
+                />
+              </NFormItem>
+            </div>
+
             <NFormItem
-              label="远程端口范围 *"
               :validation-status="errors.remote_range ? 'error' : undefined"
               :feedback="errors.remote_range"
               data-field="remote_range"
             >
+              <template #label>
+                <div class="local-range-label">
+                  <span>远程端口范围 *</span>
+                  <span
+                    v-if="!remoteRangeTouched && form.remote_range && parsedLocalRange && !parsedLocalRange.error"
+                    class="sync-pill"
+                  >
+                    已自动匹配本地
+                  </span>
+                  <button
+                    v-else-if="remoteRangeTouched && parsedLocalRange && !parsedLocalRange.error && form.remote_range.trim() !== `${parsedLocalRange.start}-${parsedLocalRange.end}`"
+                    type="button"
+                    class="resync-btn"
+                    @click="resyncRemoteToLocal"
+                  >
+                    恢复与本地同端口
+                  </button>
+                </div>
+              </template>
               <div class="range-input-stack">
                 <div class="remote-port-row">
                   <NInput
-                    v-model:value="form.remote_range"
-                    placeholder="直接填写端口段，如 2333-2360（上限 100 端口）"
+                    :value="form.remote_range"
+                    placeholder="自动匹配本地，或手动填如 2333-2360"
                     clearable
                     class="port-stepper nfr-mono"
+                    @update:value="handleRemoteRangeInput"
                   />
                   <NButton
                     secondary
@@ -653,50 +770,11 @@ function resetForAnother() {
                     共 {{ parsedRemoteRange.count }} / {{ MAX_PORT_RANGE_SPAN }} 个端口
                   </NTag>
                   <span v-else class="field-hint">
-                    填多少端口即映射多少（最高上限 {{ MAX_PORT_RANGE_SPAN }} 个），也可点击「获取空闲端口段」自动分配
+                    填多少端口即映射多少（上限 {{ MAX_PORT_RANGE_SPAN }} 个），点「获取空闲端口段」将按本地端口数分配空闲段
                   </span>
                 </div>
               </div>
             </NFormItem>
-
-            <div class="local-grid">
-              <NFormItem
-                label="本地地址 *"
-                :validation-status="errors.local_host ? 'error' : undefined"
-                :feedback="errors.local_host"
-                data-field="local_host"
-              >
-                <NInput v-model:value="form.local_host" placeholder="如 127.0.0.1" clearable />
-              </NFormItem>
-
-              <NFormItem
-                :validation-status="errors.local_range ? 'error' : undefined"
-                :feedback="errors.local_range"
-                data-field="local_range"
-              >
-                <template #label>
-                  <div class="local-range-label">
-                    <span>本地端口范围 *</span>
-                    <span v-if="!localRangeTouched && form.local_range" class="sync-pill">已自动匹配</span>
-                    <button
-                      v-else-if="localRangeTouched && parsedRemoteRange && !parsedRemoteRange.error"
-                      type="button"
-                      class="resync-btn"
-                      @click="resyncLocalRange"
-                    >
-                      恢复同端口匹配
-                    </button>
-                  </div>
-                </template>
-                <NInput
-                  :value="form.local_range"
-                  placeholder="自动匹配远程，如 2333-2360"
-                  clearable
-                  class="nfr-mono"
-                  @update:value="handleLocalRangeInput"
-                />
-              </NFormItem>
-            </div>
 
             <div v-if="rangeMappingPreview" class="mapping-preview nfr-mono">
               <NIcon :size="15"><SwapHorizontalOutline /></NIcon>

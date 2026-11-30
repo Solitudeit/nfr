@@ -175,7 +175,13 @@ func consumeLease(st *store.State, leaseID string, portStart, portEnd int, tunne
 			return errConflict("lease_expired", "the reserved port expired, request a new one")
 		}
 		if l.Port != portStart || l.EndPort() != portEnd {
-			return errConflict("lease_mismatch", "the reserved port does not match the requested port")
+			// Allow expanding/shrinking a range lease that still overlaps the
+			// same reserved block (e.g. user allocated 10 ports then entered
+			// 12 local ports), while still rejecting disjoint port mismatches.
+			overlapsRange := portEnd > portStart && l.EndPort() > l.Port && !(portEnd < l.Port || portStart > l.EndPort())
+			if !overlapsRange {
+				return errConflict("lease_mismatch", "the reserved port does not match the requested port")
+			}
 		}
 		if netKind := l.Network; netKind != "" && netKind != network {
 			return errConflict("lease_mismatch", "the reserved port belongs to the other protocol, request a new one")
