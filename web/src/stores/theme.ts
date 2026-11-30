@@ -12,6 +12,9 @@ export interface PrimaryTone {
   pressed: string
   onPrimary: string
   soft: string
+  canvas?: string
+  subtle?: string
+  inset?: string
 }
 
 export interface PrimaryPreset {
@@ -41,96 +44,134 @@ export const PRIMARY_PRESETS: PrimaryPreset[] = [
     },
   },
   {
-    key: 'cobalt',
-    label: '云蓝石板',
+    key: 'slate',
+    label: '雾海灰蓝',
     light: {
-      color: '#2563EB',
-      hover: '#3B82F6',
-      pressed: '#1D4ED8',
+      color: '#3B556E',
+      hover: '#4A6782',
+      pressed: '#2E4459',
       onPrimary: '#FFFFFF',
-      soft: 'rgba(37, 99, 235, 0.1)',
+      soft: 'rgba(59, 85, 110, 0.10)',
+      canvas: '#F4F6F9',
+      subtle: '#ECEFF4',
+      inset: '#E2E7EE',
     },
     dark: {
-      color: '#3B82F6',
-      hover: '#60A5FA',
-      pressed: '#2563EB',
-      onPrimary: '#FFFFFF',
-      soft: 'rgba(59, 130, 246, 0.16)',
+      color: '#8BA7C2',
+      hover: '#A3BCD4',
+      pressed: '#7291AF',
+      onPrimary: '#0B1219',
+      soft: 'rgba(139, 167, 194, 0.16)',
+      canvas: '#090B0F',
+      subtle: '#1C2029',
+      inset: '#252A36',
     },
   },
   {
-    key: 'ocean',
-    label: '冰蓝青',
+    key: 'pine',
+    label: '松针青墨',
     light: {
-      color: '#0284C7',
-      hover: '#0EA5E9',
-      pressed: '#0369A1',
+      color: '#2F5D50',
+      hover: '#3B7061',
+      pressed: '#244A3F',
       onPrimary: '#FFFFFF',
-      soft: 'rgba(2, 132, 199, 0.1)',
+      soft: 'rgba(47, 93, 80, 0.10)',
+      canvas: '#F4F7F6',
+      subtle: '#EBF0EE',
+      inset: '#E1E8E5',
     },
     dark: {
-      color: '#38BDF8',
-      hover: '#7DD3FC',
-      pressed: '#0EA5E9',
-      onPrimary: '#09090B',
-      soft: 'rgba(56, 189, 248, 0.16)',
+      color: '#7FB0A1',
+      hover: '#98C4B6',
+      pressed: '#689A8B',
+      onPrimary: '#091612',
+      soft: 'rgba(127, 176, 161, 0.16)',
+      canvas: '#090C0B',
+      subtle: '#1B2220',
+      inset: '#242D2A',
     },
   },
   {
-    key: 'emerald',
-    label: '翠玉青',
+    key: 'terracotta',
+    label: '陶土赤褐',
     light: {
-      color: '#059669',
-      hover: '#10B981',
-      pressed: '#047857',
+      color: '#944A39',
+      hover: '#A85845',
+      pressed: '#7A3B2D',
       onPrimary: '#FFFFFF',
-      soft: 'rgba(5, 150, 105, 0.1)',
+      soft: 'rgba(148, 74, 57, 0.10)',
+      canvas: '#F8F5F4',
+      subtle: '#F1ECEA',
+      inset: '#E8E1DE',
     },
     dark: {
-      color: '#34D399',
-      hover: '#6EE7B7',
-      pressed: '#10B981',
-      onPrimary: '#052E16',
-      soft: 'rgba(52, 211, 153, 0.16)',
+      color: '#CF8C7B',
+      hover: '#DEA495',
+      pressed: '#BC7665',
+      onPrimary: '#1C0E0A',
+      soft: 'rgba(207, 140, 123, 0.16)',
+      canvas: '#0D0A0A',
+      subtle: '#231D1C',
+      inset: '#2D2524',
     },
   },
   {
-    key: 'violet',
-    label: '暮光紫',
+    key: 'indigo',
+    label: '靛墨青灰',
     light: {
-      color: '#7C3AED',
-      hover: '#8B5CF6',
-      pressed: '#6D28D9',
+      color: '#424B6E',
+      hover: '#515C85',
+      pressed: '#343C59',
       onPrimary: '#FFFFFF',
-      soft: 'rgba(124, 58, 237, 0.1)',
+      soft: 'rgba(66, 75, 110, 0.10)',
+      canvas: '#F5F5F9',
+      subtle: '#ECEEF4',
+      inset: '#E3E5EE',
     },
     dark: {
-      color: '#A78BFA',
-      hover: '#C4B5FD',
-      pressed: '#8B5CF6',
-      onPrimary: '#1E1B4B',
-      soft: 'rgba(167, 139, 250, 0.16)',
+      color: '#959EC4',
+      hover: '#ACB4D6',
+      pressed: '#7E88B0',
+      onPrimary: '#0D0F1A',
+      soft: 'rgba(149, 158, 196, 0.16)',
+      canvas: '#0A0B0F',
+      subtle: '#1D1F29',
+      inset: '#262936',
     },
   },
   {
-    key: 'amber',
-    label: '琥珀橙',
+    key: 'ochre',
+    label: '麦芽暖铜',
     light: {
-      color: '#D97706',
-      hover: '#F59E0B',
-      pressed: '#B45309',
+      color: '#8A6836',
+      hover: '#9E7942',
+      pressed: '#70542A',
       onPrimary: '#FFFFFF',
-      soft: 'rgba(217, 119, 6, 0.11)',
+      soft: 'rgba(138, 104, 54, 0.11)',
+      canvas: '#F8F6F2',
+      subtle: '#F1EDE6',
+      inset: '#E7E2D9',
     },
     dark: {
-      color: '#FBBF24',
-      hover: '#FCD34D',
-      pressed: '#F59E0B',
-      onPrimary: '#291700',
-      soft: 'rgba(251, 191, 36, 0.16)',
+      color: '#C9AA74',
+      hover: '#D9BE8F',
+      pressed: '#B5955E',
+      onPrimary: '#191206',
+      soft: 'rgba(201, 170, 116, 0.16)',
+      canvas: '#0C0B09',
+      subtle: '#221F1A',
+      inset: '#2C2822',
     },
   },
 ]
+
+const LEGACY_PRIMARY_MAP: Record<string, string> = {
+  cobalt: 'slate',
+  ocean: 'slate',
+  emerald: 'pine',
+  violet: 'indigo',
+  amber: 'ochre',
+}
 
 const DARK_KEY = 'nfr_theme_dark'
 const MODE_KEY = 'nfr_theme_mode'
@@ -209,6 +250,11 @@ function resolveInitialPrimary(): string {
   if (saved && PRIMARY_PRESETS.some((p) => p.key === saved)) {
     return saved
   }
+  if (saved && LEGACY_PRIMARY_MAP[saved]) {
+    const migrated = LEGACY_PRIMARY_MAP[saved]
+    safeSet(PRIMARY_KEY, migrated)
+    return migrated
+  }
   safeSet(PRIMARY_KEY, 'graphite')
   return 'graphite'
 }
@@ -247,7 +293,7 @@ export const useThemeStore = defineStore('theme', () => {
   const themeMode = ref<ThemeMode>(resolveInitialMode())
   const pureBlack = ref(safeGet(PURE_BLACK_KEY) === '1')
   const primaryKey = ref(resolveInitialPrimary())
-  const customColor = ref(normalizeHex(safeGet(CUSTOM_COLOR_KEY) || '') || '#0EA5E9')
+  const customColor = ref(normalizeHex(safeGet(CUSTOM_COLOR_KEY) || '') || '#3B556E')
   const glassMode = ref<GlassMode>(resolveInitialGlass())
   const floatingDock = ref<boolean>(resolveInitialDock())
   const pageTransition = ref<PageTransitionMode>(resolveInitialTransition())
@@ -278,9 +324,7 @@ export const useThemeStore = defineStore('theme', () => {
     const switchRailActive = dark
       ? primaryKey.value === 'graphite'
         ? '#52525B'
-        : primaryKey.value === 'ocean'
-          ? '#0284C7'
-          : tone.color
+        : tone.color
       : tone.color
 
     const modalSurface =
@@ -319,7 +363,11 @@ export const useThemeStore = defineStore('theme', () => {
         borderRadiusSmall: '6px',
         fontFamily: "'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', sans-serif",
         fontFamilyMono: "ui-monospace, 'SFMono-Regular', 'Cascadia Code', Menlo, Consolas, monospace",
-        bodyColor: dark ? (oled ? '#000000' : '#090A0E') : '#F6F7F9',
+        bodyColor: dark
+          ? oled
+            ? '#000000'
+            : tone.canvas || '#090A0E'
+          : tone.canvas || '#F5F6F9',
         cardColor: dark ? (oled ? '#0D0F14' : '#14161C') : '#FFFFFF',
         modalColor: modalSurface,
         popoverColor: popoverSurface,
@@ -381,12 +429,30 @@ export const useThemeStore = defineStore('theme', () => {
     if (typeof document === 'undefined') return
     const root = document.documentElement
     const tone = activeTone.value
+    const oled = isDark.value && pureBlack.value
     root.classList.toggle('dark', isDark.value)
-    root.classList.toggle('pure-black', isDark.value && pureBlack.value)
+    root.classList.toggle('pure-black', oled)
     root.dataset.glass = glassMode.value
     root.style.setProperty('--nfr-primary', tone.color)
     root.style.setProperty('--nfr-on-primary', tone.onPrimary)
     root.style.setProperty('--nfr-primary-soft', tone.soft)
+
+    // Apply subtle mineral tonal canvas tinting for non-graphite presets (skipped in OLED pure black)
+    if (!oled && tone.canvas) {
+      root.style.setProperty('--nfr-canvas', tone.canvas)
+    } else {
+      root.style.removeProperty('--nfr-canvas')
+    }
+    if (!oled && tone.subtle) {
+      root.style.setProperty('--nfr-subtle', tone.subtle)
+    } else {
+      root.style.removeProperty('--nfr-subtle')
+    }
+    if (!oled && tone.inset) {
+      root.style.setProperty('--nfr-inset', tone.inset)
+    } else {
+      root.style.removeProperty('--nfr-inset')
+    }
   }
 
   function setThemeMode(mode: ThemeMode) {

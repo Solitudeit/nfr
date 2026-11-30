@@ -530,8 +530,8 @@ function onCustomColorInput(ev: Event) {
   bottom: 2px;
   width: 28%;
   border-radius: 999px;
-  background: var(--m-accent, #2563eb);
-  opacity: 0.75;
+  background: var(--m-accent, #3b556e);
+  opacity: 0.78;
 }
 
 .mode-dark .mini-dock,
@@ -581,8 +581,8 @@ function onCustomColorInput(ev: Event) {
   height: 32px;
   bottom: 4px;
   right: 12px;
-  background: #10b981;
-  opacity: 0.8;
+  background: #4e8a78;
+  opacity: 0.82;
 }
 
 .demo-frost-pane {
@@ -683,7 +683,7 @@ function onCustomColorInput(ev: Event) {
 }
 
 .custom-ball {
-  background: conic-gradient(from 0deg, #ef4444, #f59e0b, #10b981, #3b82f6, #8b5cf6, #ef4444);
+  background: conic-gradient(from 0deg, #b85c4a, #b58d4c, #4b8271, #4a6b8a, #636b96, #b85c4a);
   color: #ffffff;
 }
 

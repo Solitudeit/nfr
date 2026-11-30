@@ -44,6 +44,7 @@ export interface Tunnel {
   errs: number
   in_rate: number
   out_rate: number
+  latency_ms?: number
   created_at: string
   updated_at: string
 }
@@ -58,6 +59,7 @@ export interface NodeItem {
   region?: string
   remote_addr?: string
   last_seen?: string
+  latency_ms?: number
   tunnels: number
   created_at: string
 }

@@ -8,7 +8,6 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"net"
 	"runtime"
@@ -162,6 +161,7 @@ func (a *Agent) session(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	transport.TuneTCPConn(raw)
 	tlsCfg := transport.ClientConfig(host, a.opt.Pin)
 	if a.opt.CA {
 		tlsCfg = transport.PublicClientConfig(host)
@@ -264,15 +264,15 @@ func (a *Agent) session(ctx context.Context) error {
 
 	go a.acceptLoop(ctx, sess)
 
-	// Proactive client-side heartbeat so NAT drops or blackholed links are
-	// detected promptly instead of waiting passively for a long read timeout.
+	// Proactive client-side heartbeat (15s cadence, 45s read deadline) so NAT
+	// drops or blackholed links recover rapidly instead of lingering 90s.
 	go func() {
-		t := time.NewTicker(25 * time.Second)
+		t := time.NewTicker(15 * time.Second)
 		defer t.Stop()
 		for {
 			select {
 			case <-t.C:
-				if err := a.sendFrame(&proto.Frame{Type: proto.TypePing, TS: time.Now().Unix()}); err != nil {
+				if err := a.sendFrame(&proto.Frame{Type: proto.TypePing, TS: time.Now().UnixMilli()}); err != nil {
 					sess.Close()
 					return
 				}
@@ -283,7 +283,7 @@ func (a *Agent) session(ctx context.Context) error {
 	}()
 
 	for {
-		_ = ctrl.SetReadDeadline(time.Now().Add(90 * time.Second))
+		_ = ctrl.SetReadDeadline(time.Now().Add(45 * time.Second))
 		f, err := proto.ReadFrame(ctrl)
 		if err != nil {
 			return err
@@ -296,7 +296,12 @@ func (a *Agent) session(ctx context.Context) error {
 				a.lg.Warn(fmt.Sprintf("发现新版本: %s，请前往面板或 GitHub Releases 更新", pendingUpdateVer))
 			}
 		case proto.TypePing:
-			if err := a.sendFrame(&proto.Frame{Type: proto.TypePong, TS: time.Now().Unix()}); err != nil {
+			// Echo server's TS verbatim so the server can compute exact RTT ms.
+			ts := f.TS
+			if ts == 0 {
+				ts = time.Now().UnixMilli()
+			}
+			if err := a.sendFrame(&proto.Frame{Type: proto.TypePong, TS: ts}); err != nil {
 				return err
 			}
 		case proto.TypePong:
@@ -402,13 +407,14 @@ func (a *Agent) handleStream(ctx context.Context, st net.Conn) {
 		a.serveUDPStream(st, h.Tunnel, route.local)
 		return
 	}
-	dialer := &net.Dialer{Timeout: 10 * time.Second}
+	dialer := &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
 	hc, err := dialer.DialContext(ctx, "tcp", route.local)
 	if err != nil {
 		a.lg.Warn("cannot reach local service", "tunnel", h.Tunnel, "local", route.local, "err", err)
 		a.reportDialFailed(h.Tunnel, route.local, err)
 		return
 	}
+	transport.TuneTCPConn(hc)
 	defer hc.Close()
 	pipe(hc, st)
 }
@@ -418,12 +424,12 @@ func pipe(a, b net.Conn) {
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
-		_, _ = io.Copy(a, b)
+		_, _ = transport.CopyBuffer(a, b)
 		halfClose(a)
 	}()
 	go func() {
 		defer wg.Done()
-		_, _ = io.Copy(b, a)
+		_, _ = transport.CopyBuffer(b, a)
 		halfClose(b)
 	}()
 	wg.Wait()

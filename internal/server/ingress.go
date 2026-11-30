@@ -19,6 +19,14 @@ import (
 	"github.com/solitudeit/nfr/internal/transport"
 )
 
+// routeTable is an immutable snapshot of active tunnels indexed for O(1)
+// lock-free lookups on the TCP, UDP, and HTTP ingress hot paths.
+type routeTable struct {
+	tcpByPort  map[int]store.Tunnel
+	udpByPort  map[int]store.Tunnel
+	httpByHost map[string]store.Tunnel
+}
+
 // reconcile opens and closes public listeners to match the registry. TCP and
 // HTTP tunnels share the TCP port space; UDP tunnels listen in their own.
 func (s *Server) reconcile() {
@@ -30,21 +38,44 @@ func (s *Server) reconcile() {
 		}
 	}
 	s.pruneLimits(st.Tunnels)
-	s.pruneHTTPProxies(&st)
+	s.pruneHTTPProxies(&st, disabledUsers)
 	desired := make(map[int]store.Tunnel, len(st.Tunnels))
 	udpDesired := make(map[int]store.Tunnel)
+	activeIDs := make(map[string]bool, len(st.Tunnels))
+	rt := &routeTable{
+		tcpByPort:  make(map[int]store.Tunnel, len(st.Tunnels)),
+		udpByPort:  make(map[int]store.Tunnel),
+		httpByHost: make(map[string]store.Tunnel),
+	}
 	for _, t := range st.Tunnels {
-		if !t.Enabled || t.RemotePort <= 0 || disabledUsers[t.OwnerID] {
+		if !t.Enabled || disabledUsers[t.OwnerID] {
+			continue
+		}
+		activeIDs[t.ID] = true
+		if t.Type == store.TunnelHTTP {
+			for _, h := range t.Hosts {
+				lh := strings.ToLower(strings.TrimSpace(h))
+				if lh != "" {
+					if _, exists := rt.httpByHost[lh]; !exists {
+						rt.httpByHost[lh] = t
+					}
+				}
+			}
+		}
+		if t.RemotePort <= 0 {
 			continue
 		}
 		// TCP tunnels always own a port; HTTP tunnels can own one too, which is
 		// how http://<server-ip>:<port>/ works without any hostname.
 		if t.Type == store.TunnelUDP {
 			udpDesired[t.RemotePort] = t
+			rt.udpByPort[t.RemotePort] = t
 			continue
 		}
 		desired[t.RemotePort] = t
+		rt.tcpByPort[t.RemotePort] = t
 	}
+	s.routes.Store(rt)
 
 	var closePLs []*portListener
 	s.mu.Lock()
@@ -79,6 +110,7 @@ func (s *Server) reconcile() {
 		pl.close()
 	}
 	s.pruneUDPSessionsForActive(udpDesired)
+	s.closeActiveConnsForInactive(activeIDs)
 
 	lc := transport.ListenConfig()
 	for _, port := range open {
@@ -181,6 +213,10 @@ func (s *Server) done() <-chan struct{} {
 }
 
 func (s *Server) tunnelByPort(port int) (store.Tunnel, bool, string) {
+	if rt := s.routes.Load(); rt != nil {
+		t, ok := rt.tcpByPort[port]
+		return t, ok, t.NodeID
+	}
 	var (
 		out  store.Tunnel
 		okf  bool
@@ -198,12 +234,79 @@ func (s *Server) tunnelByPort(port int) (store.Tunnel, bool, string) {
 	return out, okf, node
 }
 
+func (s *Server) trackConn(tunnelID string, c io.Closer) {
+	if tunnelID == "" || c == nil {
+		return
+	}
+	s.connsMu.Lock()
+	if s.activeConns == nil {
+		s.activeConns = make(map[string]map[io.Closer]struct{})
+	}
+	m := s.activeConns[tunnelID]
+	if m == nil {
+		m = make(map[io.Closer]struct{})
+		s.activeConns[tunnelID] = m
+	}
+	m[c] = struct{}{}
+	s.connsMu.Unlock()
+}
+
+func (s *Server) untrackConn(tunnelID string, c io.Closer) {
+	if tunnelID == "" || c == nil {
+		return
+	}
+	s.connsMu.Lock()
+	if m := s.activeConns[tunnelID]; m != nil {
+		delete(m, c)
+		if len(m) == 0 {
+			delete(s.activeConns, tunnelID)
+		}
+	}
+	s.connsMu.Unlock()
+}
+
+// closeActiveConnsForInactive immediately severs long-lived TCP/HTTP data
+// connections belonging to tunnels that were disabled, deleted, quota-paused,
+// or whose owner was disabled.
+func (s *Server) closeActiveConnsForInactive(activeIDs map[string]bool) {
+	var toClose []io.Closer
+	s.connsMu.Lock()
+	for tid, m := range s.activeConns {
+		if !activeIDs[tid] {
+			for c := range m {
+				toClose = append(toClose, c)
+			}
+			delete(s.activeConns, tid)
+		}
+	}
+	s.connsMu.Unlock()
+	for _, c := range toClose {
+		_ = c.Close()
+	}
+}
+
+func (s *Server) closeAllActiveConns() {
+	var toClose []io.Closer
+	s.connsMu.Lock()
+	for tid, m := range s.activeConns {
+		for c := range m {
+			toClose = append(toClose, c)
+		}
+		delete(s.activeConns, tid)
+	}
+	s.connsMu.Unlock()
+	for _, c := range toClose {
+		_ = c.Close()
+	}
+}
+
 func (s *Server) handleTCP(c net.Conn, port int) {
 	t, ok, _ := s.tunnelByPort(port)
 	if !ok || !t.Enabled {
 		c.Close()
 		return
 	}
+	transport.TuneTCPConn(c)
 	if lim := s.limiterFor(t); lim != nil {
 		c = &throttledConn{Conn: c, up: lim.up, down: lim.down}
 	}
@@ -222,6 +325,12 @@ func (s *Server) handleTCP(c net.Conn, port int) {
 	// A stream only exists once the agent accepted it, so any earlier
 	// "cannot reach the inner address" report is stale.
 	s.clearTargetDown(t.ID)
+	s.trackConn(t.ID, c)
+	s.trackConn(t.ID, stream)
+	defer func() {
+		s.untrackConn(t.ID, c)
+		s.untrackConn(t.ID, stream)
+	}()
 	proxyCount(c, stream, ctr)
 }
 
@@ -238,19 +347,20 @@ func (cw *countingWriter) Write(p []byte) (int, error) {
 	return n, err
 }
 
-// proxyCount copies both directions and records traffic continuously per chunk
-// so live dashboard rates and quotas update during long-lived / large transfers.
+// proxyCount copies both directions using pooled 64 KiB buffers and records
+// traffic continuously per chunk so live dashboard rates and quotas update
+// during long-lived / large transfers.
 func proxyCount(a, b net.Conn, ctr *metrics.Counter) {
 	var wg sync.WaitGroup
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
-		_, _ = io.Copy(&countingWriter{w: b, ctr: &ctr.In}, a)
+		_, _ = transport.CopyBuffer(&countingWriter{w: b, ctr: &ctr.In}, a)
 		halfClose(b)
 	}()
 	go func() {
 		defer wg.Done()
-		_, _ = io.Copy(&countingWriter{w: a, ctr: &ctr.Out}, b)
+		_, _ = transport.CopyBuffer(&countingWriter{w: a, ctr: &ctr.Out}, b)
 		halfClose(a)
 	}()
 	wg.Wait()
@@ -272,6 +382,10 @@ func halfClose(c net.Conn) {
 // HTTP tunnels
 
 func (s *Server) findHTTPTunnel(host string) (store.Tunnel, bool) {
+	if rt := s.routes.Load(); rt != nil {
+		t, ok := rt.httpByHost[strings.ToLower(strings.TrimSpace(host))]
+		return t, ok
+	}
 	var (
 		out store.Tunnel
 		okf bool
@@ -341,8 +455,17 @@ func (p *httpTunnelProxy) close() {
 // traffic (Out).
 type httpStreamConn struct {
 	net.Conn
-	ctr *metrics.Counter
-	lim *tunnelLimit
+	srv      *Server
+	tunnelID string
+	ctr      *metrics.Counter
+	lim      *tunnelLimit
+}
+
+func (c *httpStreamConn) Close() error {
+	if c.srv != nil {
+		c.srv.untrackConn(c.tunnelID, c)
+	}
+	return c.Conn.Close()
 }
 
 func (c *httpStreamConn) Read(p []byte) (int, error) {
@@ -406,7 +529,9 @@ func (s *Server) httpProxyFor(t store.Tunnel) (*httpTunnelProxy, error) {
 			if err != nil {
 				return nil, err
 			}
-			return &httpStreamConn{Conn: st, ctr: ctr, lim: lim}, nil
+			hc := &httpStreamConn{Conn: st, srv: s, tunnelID: tunnelID, ctr: ctr, lim: lim}
+			s.trackConn(tunnelID, hc)
+			return hc, nil
 		},
 		MaxIdleConns:          64,
 		MaxIdleConnsPerHost:   32,
@@ -472,10 +597,10 @@ func (s *Server) httpProxyFor(t store.Tunnel) (*httpTunnelProxy, error) {
 	return p, nil
 }
 
-func (s *Server) pruneHTTPProxies(st *store.State) {
+func (s *Server) pruneHTTPProxies(st *store.State, disabledUsers map[string]bool) {
 	desired := make(map[string]store.Tunnel, len(st.Tunnels))
 	for _, t := range st.Tunnels {
-		if t.Enabled && t.Type == store.TunnelHTTP {
+		if t.Enabled && t.Type == store.TunnelHTTP && !disabledUsers[t.OwnerID] {
 			desired[t.ID] = t
 		}
 	}

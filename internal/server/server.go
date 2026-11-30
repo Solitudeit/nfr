@@ -8,12 +8,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/solitudeit/nfr/internal/api"
@@ -64,6 +66,13 @@ type Server struct {
 	limits       map[string]*tunnelLimit  // per tunnel bandwidth shaping
 	flushed      map[string]flushedBytes  // quota & traffic accounting: metrics totals already folded into the store
 	targetDown   map[string]targetFailure // tunnel id -> last "cannot reach the inner address" report
+
+	// Lock-free immutable routing table rebuilt on reconcile() for O(1) TCP/UDP/HTTP hot-path dispatch.
+	routes atomic.Pointer[routeTable]
+
+	// Fine-grained active data connection registry for immediate teardown on tunnel disable/delete/quota-pause.
+	connsMu     sync.Mutex
+	activeConns map[string]map[io.Closer]struct{}
 
 	httpSrv       *http.Server
 	httpsSrv      *http.Server
@@ -133,6 +142,7 @@ func New(opts Options) (*Server, string, error) {
 		lastUsed:     make(map[string]time.Time),
 		limits:       make(map[string]*tunnelLimit),
 		flushed:      make(map[string]flushedBytes),
+		activeConns:  make(map[string]map[io.Closer]struct{}),
 	}
 
 	// The public HTTPS listener offers HTTP/1.1 as well as the tunnel
@@ -387,6 +397,7 @@ func (s *Server) shutdown() error {
 	}
 	s.closeAllHTTPProxies()
 	s.closeUDPSessions()
+	s.closeAllActiveConns()
 	if consoleSrv != nil {
 		_ = consoleSrv.Close()
 	}
@@ -455,6 +466,7 @@ func (s *Server) startControl() error {
 //     the console/API over plain HTTP directly with zero self-signed browser
 //     warnings; when panel.https is true, redirects HTTP requests to HTTPS.
 func (s *Server) serveControlConn(raw net.Conn) {
+	transport.TuneTCPConn(raw)
 	_ = raw.SetReadDeadline(time.Now().Add(15 * time.Second))
 	var first [1]byte
 	if _, err := raw.Read(first[:]); err != nil {
@@ -825,8 +837,12 @@ func (s *Server) tunnelsFiltered(ownerID string) []api.Tunnel {
 	}
 	s.mu.Lock()
 	online := make(map[string]bool, len(s.agents))
-	for id := range s.agents {
+	rttByNode := make(map[string]int64, len(s.agents))
+	for id, a := range s.agents {
 		online[id] = true
+		if ms := a.rttMs.Load(); ms > 0 {
+			rttByNode[id] = ms
+		}
 	}
 	failures := make(map[string]targetFailure, len(s.targetDown))
 	for id, f := range s.targetDown {
@@ -861,6 +877,7 @@ func (s *Server) tunnelsFiltered(ownerID string) []api.Tunnel {
 			Type: t.Type, Local: t.Local, RemotePort: t.RemotePort, Hosts: t.Hosts,
 			Enabled: t.Enabled, Awaiting: awaiting, Online: nodeOnline, NodeMissing: nodeMissing, PublicHost: publicHost,
 			BandwidthKB: t.BandwidthKB, QuotaMB: t.QuotaMB, UsedBytes: t.UsedBytes, QuotaPaused: t.QuotaPaused, QuotaReason: t.QuotaReason,
+			LatencyMs: rttByNode[t.NodeID],
 			CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt,
 		}
 		if m, ok := stats[t.ID]; ok {
@@ -934,9 +951,17 @@ func (s *Server) NodesForOwner(ownerID string) []api.Node {
 func (s *Server) nodesFiltered(ownerID string) []api.Node {
 	st := s.st.Snapshot()
 	s.mu.Lock()
-	sess := make(map[string]string, len(s.agents))
+	type nodeLive struct {
+		remote string
+		rttMs  int64
+	}
+	sess := make(map[string]nodeLive, len(s.agents))
 	for id, a := range s.agents {
-		sess[id] = a.remote
+		ms := a.rttMs.Load()
+		if ms < 0 {
+			ms = 0
+		}
+		sess[id] = nodeLive{remote: a.remote, rttMs: ms}
 	}
 	s.mu.Unlock()
 	out := make([]api.Node, 0, len(st.Nodes))
@@ -953,9 +978,10 @@ func (s *Server) nodesFiltered(ownerID string) []api.Node {
 				v.Tunnels++
 			}
 		}
-		if addr, ok := sess[n.ID]; ok {
+		if live, ok := sess[n.ID]; ok {
 			v.Online = true
-			v.RemoteAddr = addr
+			v.RemoteAddr = live.remote
+			v.LatencyMs = live.rttMs
 		}
 		out = append(out, v)
 	}

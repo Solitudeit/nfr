@@ -1,6 +1,7 @@
 package transport
 
 import (
+	"bytes"
 	"crypto/tls"
 	"net"
 	"strings"
@@ -81,5 +82,28 @@ func TestClientConfigFailsClosedWhenPinEmpty(t *testing.T) {
 	}
 	if got := PinOf(cs); got != pin {
 		t.Fatalf("DiscoveryWebClientConfig PinOf = %q, want %q", got, pin)
+	}
+}
+
+func TestCopyBufferAndYamuxConfig(t *testing.T) {
+	payload := bytes.Repeat([]byte("nfr-kernel-fast-path-0123456789!"), 8192) // 256 KiB (> 64 KiB pool chunk)
+	var dst bytes.Buffer
+	n, err := CopyBuffer(&dst, bytes.NewReader(payload))
+	if err != nil {
+		t.Fatalf("CopyBuffer error: %v", err)
+	}
+	if n != int64(len(payload)) {
+		t.Fatalf("CopyBuffer wrote %d bytes, want %d", n, len(payload))
+	}
+	if !bytes.Equal(dst.Bytes(), payload) {
+		t.Fatalf("CopyBuffer payload mismatch")
+	}
+
+	yc := YamuxConfig()
+	if yc.MaxStreamWindowSize < 4<<20 {
+		t.Fatalf("MaxStreamWindowSize = %d, want >= 4 MiB", yc.MaxStreamWindowSize)
+	}
+	if yc.AcceptBacklog < 512 {
+		t.Fatalf("AcceptBacklog = %d, want >= 512", yc.AcceptBacklog)
 	}
 }

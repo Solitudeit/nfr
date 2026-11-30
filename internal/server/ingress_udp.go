@@ -65,8 +65,13 @@ func (s *Server) serveUDPPort(port int, conn *net.UDPConn, _ store.Tunnel) {
 	}
 }
 
-// tunnelUDPByPort finds the enabled UDP tunnel bound to a public port.
+// tunnelUDPByPort finds the enabled UDP tunnel bound to a public port via the
+// lock-free atomic routing table built on reconcile().
 func (s *Server) tunnelUDPByPort(port int) (store.Tunnel, bool) {
+	if rt := s.routes.Load(); rt != nil {
+		t, ok := rt.udpByPort[port]
+		return t, ok
+	}
 	var out store.Tunnel
 	okf := false
 	_ = s.st.View(func(st *store.State) error {

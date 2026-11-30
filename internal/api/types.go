@@ -64,6 +64,7 @@ type Tunnel struct {
 	Errs       int64     `json:"errs"`
 	InRate     float64   `json:"in_rate"`
 	OutRate    float64   `json:"out_rate"`
+	LatencyMs  int64     `json:"latency_ms,omitempty"`
 	CreatedAt  time.Time `json:"created_at"`
 	UpdatedAt  time.Time `json:"updated_at"`
 }
@@ -77,6 +78,7 @@ type Node struct {
 	Arch       string     `json:"arch,omitempty"`
 	Version    string     `json:"version,omitempty"`
 	Online     bool       `json:"online"`
+	LatencyMs  int64      `json:"latency_ms,omitempty"`
 	Region     string     `json:"region,omitempty"` // country name, filled in by the console
 	RemoteAddr string     `json:"remote_addr,omitempty"`
 	LastSeen   *time.Time `json:"last_seen,omitempty"`

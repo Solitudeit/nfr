@@ -7,6 +7,7 @@ import (
 	"net"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/hashicorp/yamux"
@@ -101,6 +102,7 @@ type agentSession struct {
 	done      chan struct{}
 	remote    string
 	connected time.Time
+	rttMs     atomic.Int64 // EWMA control-plane round-trip latency in ms (0 = unmeasured)
 	closeOnce sync.Once
 
 	probeMu       sync.Mutex
@@ -139,6 +141,32 @@ func (a *agentSession) kick(msg string) {
 	default:
 		a.close()
 	}
+}
+
+// recordRTT updates the session's smoothed control-plane RTT from an echoed
+// millisecond Ping/Pong timestamp. Legacy clients sending Unix-second timestamps
+// are ignored safely.
+func (a *agentSession) recordRTT(ts int64) {
+	if ts < 1_000_000_000_000 {
+		return
+	}
+	rtt := time.Now().UnixMilli() - ts
+	if rtt < 0 || rtt > 60_000 {
+		return
+	}
+	if rtt == 0 {
+		rtt = 1
+	}
+	prev := a.rttMs.Load()
+	if prev <= 0 {
+		a.rttMs.Store(rtt)
+		return
+	}
+	next := (prev*7 + rtt*3 + 5) / 10
+	if next < 1 {
+		next = 1
+	}
+	a.rttMs.Store(next)
 }
 
 func yamuxConfig() *yamux.Config {
@@ -290,6 +318,7 @@ func (s *Server) handleJoin(tc *tls.Conn, sess *yamux.Session, ctrl net.Conn, f 
 	s.lg.Info("node joined", "node", name, "id", nodeID, "remote", ip)
 	s.hub.publish(api.Event{Type: "node-joined", At: now, Message: name, OwnerID: ownerID})
 	if bound != "" {
+		s.reconcile()
 		s.hub.publish(api.Event{Type: "tunnel-bound", At: now, Message: bound, OwnerID: ownerID})
 	}
 	_ = proto.WriteFrame(ctrl, &proto.Frame{
@@ -304,6 +333,7 @@ func (s *Server) handleControl(tc *tls.Conn, sess *yamux.Session, ctrl net.Conn,
 	ip := remoteIP(tc.RemoteAddr())
 	var node store.Node
 	var found bool
+	var handshakeRTT int64
 	usingSharedToken := strings.TrimSpace(hello.NodeID) == ""
 
 	if usingSharedToken {
@@ -339,6 +369,7 @@ func (s *Server) handleControl(tc *tls.Conn, sess *yamux.Session, ctrl net.Conn,
 			return
 		}
 		nonce := auth.RandomBytes(32)
+		challengeAt := time.Now()
 		if err := proto.WriteFrame(ctrl, &proto.Frame{Type: proto.TypeChallenge, Nonce: nonce}); err != nil {
 			sess.Close()
 			return
@@ -350,6 +381,10 @@ func (s *Server) handleControl(tc *tls.Conn, sess *yamux.Session, ctrl net.Conn,
 			_ = proto.WriteFrame(ctrl, &proto.Frame{Type: proto.TypeError, Message: "authentication failed: invalid auth_token"})
 			sess.Close()
 			return
+		}
+		handshakeRTT = time.Since(challengeAt).Milliseconds()
+		if handshakeRTT < 1 {
+			handshakeRTT = 1
 		}
 		var matched *tokenCandidate
 		for i := range candidates {
@@ -511,6 +546,7 @@ func (s *Server) handleControl(tc *tls.Conn, sess *yamux.Session, ctrl net.Conn,
 			return
 		}
 		nonce := auth.RandomBytes(32)
+		challengeAt := time.Now()
 		if err := proto.WriteFrame(ctrl, &proto.Frame{Type: proto.TypeChallenge, Nonce: nonce}); err != nil {
 			sess.Close()
 			return
@@ -522,6 +558,10 @@ func (s *Server) handleControl(tc *tls.Conn, sess *yamux.Session, ctrl net.Conn,
 			_ = proto.WriteFrame(ctrl, &proto.Frame{Type: proto.TypeError, Message: "authentication failed"})
 			sess.Close()
 			return
+		}
+		handshakeRTT = time.Since(challengeAt).Milliseconds()
+		if handshakeRTT < 1 {
+			handshakeRTT = 1
 		}
 		_ = ctrl.SetReadDeadline(time.Time{})
 	}
@@ -559,6 +599,9 @@ func (s *Server) handleControl(tc *tls.Conn, sess *yamux.Session, ctrl net.Conn,
 		probeSem:      make(chan struct{}, probeMaxPerNode),
 		probes:        make(map[string]chan probeReply),
 		probeInflight: make(map[string]*inflightProbe),
+	}
+	if handshakeRTT > 0 && handshakeRTT <= 60_000 {
+		a.rttMs.Store(handshakeRTT)
 	}
 	s.setSession(node.ID, a)
 	defer func() {
@@ -611,12 +654,12 @@ func (s *Server) handleControl(tc *tls.Conn, sess *yamux.Session, ctrl net.Conn,
 	cur := s.st.Snapshot()
 	_ = a.sendFrame(s.configFrame(node.ID, cur.Revision, cur.TunnelsForNode(node.ID)))
 	go func() {
-		t := time.NewTicker(25 * time.Second)
+		t := time.NewTicker(15 * time.Second)
 		defer t.Stop()
 		for {
 			select {
 			case <-t.C:
-				_ = a.sendFrame(&proto.Frame{Type: proto.TypePing, TS: time.Now().Unix()})
+				_ = a.sendFrame(&proto.Frame{Type: proto.TypePing, TS: time.Now().UnixMilli()})
 			case <-a.done:
 				return
 			}
@@ -624,15 +667,20 @@ func (s *Server) handleControl(tc *tls.Conn, sess *yamux.Session, ctrl net.Conn,
 	}()
 
 	for {
-		_ = ctrl.SetReadDeadline(time.Now().Add(90 * time.Second))
+		_ = ctrl.SetReadDeadline(time.Now().Add(45 * time.Second))
 		f, err := proto.ReadFrame(ctrl)
 		if err != nil {
 			return
 		}
 		switch f.Type {
 		case proto.TypePing:
-			_ = a.sendFrame(&proto.Frame{Type: proto.TypePong, TS: time.Now().Unix()})
+			ts := f.TS
+			if ts == 0 {
+				ts = time.Now().UnixMilli()
+			}
+			_ = a.sendFrame(&proto.Frame{Type: proto.TypePong, TS: ts})
 		case proto.TypePong:
+			a.recordRTT(f.TS)
 		case proto.TypeDialFailed:
 			// The agent is connected but its inner address refused. Record it
 			// so the tunnel reports 目标不可达 rather than 就绪.

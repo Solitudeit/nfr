@@ -22,6 +22,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/hashicorp/yamux"
@@ -29,15 +30,45 @@ import (
 	"github.com/solitudeit/nfr/internal/proto"
 )
 
+const copyBufSize = 64 * 1024
+
+var copyBufPool = sync.Pool{
+	New: func() any {
+		b := make([]byte, copyBufSize)
+		return &b
+	},
+}
+
+// CopyBuffer copies from src to dst using a pooled 64 KiB buffer to minimize
+// per-connection heap allocations and GC pressure under high concurrency.
+func CopyBuffer(dst io.Writer, src io.Reader) (int64, error) {
+	bp := copyBufPool.Get().(*[]byte)
+	defer copyBufPool.Put(bp)
+	return io.CopyBuffer(dst, src, *bp)
+}
+
+// TuneTCPConn configures low-latency and keepalive socket options on TCP
+// connections when supported by the underlying net.Conn.
+func TuneTCPConn(c net.Conn) {
+	if c == nil {
+		return
+	}
+	if tc, ok := c.(*net.TCPConn); ok {
+		_ = tc.SetNoDelay(true)
+		_ = tc.SetKeepAlive(true)
+		_ = tc.SetKeepAlivePeriod(30 * time.Second)
+	}
+}
+
 // YamuxConfig returns tuned multiplexing parameters shared by nfrs and nfrc.
-// The 2 MiB stream window keeps high-latency links from stalling behind the
-// default 256 KiB window, while application-level ping/pong handles liveness.
+// The 4 MiB stream window keeps high-BDP cross-region links flowing smoothly,
+// while application-level ping/pong handles liveness and RTT measurement.
 func YamuxConfig() *yamux.Config {
 	cfg := yamux.DefaultConfig()
 	cfg.EnableKeepAlive = false
 	cfg.LogOutput = io.Discard
-	cfg.AcceptBacklog = 256
-	cfg.MaxStreamWindowSize = 2 << 20
+	cfg.AcceptBacklog = 512
+	cfg.MaxStreamWindowSize = 4 << 20
 	cfg.StreamOpenTimeout = 15 * time.Second
 	cfg.StreamCloseTimeout = 2 * time.Minute
 	return cfg

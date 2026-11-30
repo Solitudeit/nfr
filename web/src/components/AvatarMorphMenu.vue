@@ -4,17 +4,7 @@ import { NIcon } from 'naive-ui'
 import { CloudDownloadOutline, LogOutOutline, PersonOutline } from '@vicons/ionicons5'
 import { useAuthStore } from '@/stores/auth'
 import { useUpdateStore } from '@/stores/update'
-import {
-  buildLiquidGooPath,
-  clamp,
-  createSpring,
-  lerp,
-  rectCenter,
-  rectFromCenter,
-  riseAndFall,
-  roundedRectPath,
-  type BoxRect,
-} from '@/utils/liquidSpring'
+import { clamp, createSpring, lerp, riseAndFall } from '@/utils/liquidSpring'
 
 export interface OrbAnchor {
   top: number
@@ -23,14 +13,6 @@ export interface OrbAnchor {
   bottom: number
   width: number
   height: number
-}
-
-interface MorphSnapshot {
-  platter: BoxRect
-  radius: number
-  droplet: BoxRect
-  heroAvatar: BoxRect
-  progress: number
 }
 
 const props = defineProps<{
@@ -50,79 +32,50 @@ const emit = defineEmits<{
 const authStore = useAuthStore()
 const updateStore = useUpdateStore()
 
-// Natural spring convergence parameters (eliminates abrupt tail cutoff!)
-const OPEN_MIN_DURATION = 0.48
-const OPEN_MAX_DURATION = 0.82
-const DISMISS_DURATION = 0.56
 const CARD_WIDTH = 152
-const CARD_RADIUS = 18
 const ANCHOR_GAP = 8
-const STAGE_PAD = 64
-const DROPLET_BLEND = 26
-const DROPLET_SHARE = 0.25
-const PLATTER_IN_CONTROL = 0.41
-const CORNERS_DELAY = 0.07
-const CORNERS_REACH_PER_WIDTH = 0.46
-const OPEN_CONTENT_BLUR = 3.6
-const OPEN_BLUR_BUMP = 1.6
-const DROPLET_CONTENT_OUT = 0.11
-
-// Exact avatar target slot inside .morph-menu-card:
-// card padding (6px) + user-row padding-left (6px) = 12px from card left
-// card padding (6px) + user-row padding-top (5px) = 11px from card top
-// slot size = 32x32
-const HERO_SLOT_OFFSET_X = 12
-const HERO_SLOT_OFFSET_Y = 11
+// border (1px) + shell padding (6px) + user-row padding (6px left, 5px top)
+const HERO_SLOT_OFFSET_X = 13
+const HERO_SLOT_OFFSET_Y = 12
 const HERO_SLOT_SIZE = 32
 
+const OPEN_MIN_DURATION = 0.36
+const OPEN_MAX_DURATION = 0.64
+const CLOSE_MIN_DURATION = 0.22
+const CLOSE_MAX_DURATION = 0.38
+
 const openSpring = createSpring({ mass: 1, stiffness: 360, dampingRatio: 0.78 }, 0, 1)
-const cornersSpring = createSpring({ mass: 1, stiffness: 300, dampingRatio: 0.78 }, 1, 0)
-const dropletSpring = createSpring({ mass: 1, stiffness: 165, dampingRatio: 0.82 }, 0, 1)
 
-function easeOutQuad(t: number): number {
-  const c = clamp(t, 0, 1)
-  return 1 - (1 - c) * (1 - c)
-}
-
-function easeInQuad(t: number): number {
-  const c = clamp(t, 0, 1)
-  return c * c
-}
-
-function easeInOutSine(t: number): number {
-  const c = clamp(t, 0, 1)
-  return -(Math.cos(Math.PI * c) - 1) / 2
-}
-
+// Minimal reactive state — ZERO Vue reactivity inside rAF for locked 60/120fps!
 const mounted = ref(false)
-const settledOpen = ref(false)
-const phase = ref<'idle' | 'opening' | 'open' | 'closing'>('idle')
+const interactive = ref(false)
+const expanded = ref(false)
 
-const menuCardRef = ref<HTMLElement | null>(null)
-const measureRef = ref<HTMLElement | null>(null)
-const cardHeight = ref(152)
-
-const stageRect = ref<BoxRect>({ left: 0, top: 0, width: 340, height: 320 })
-const cardLocal = ref<BoxRect>({ left: STAGE_PAD, top: STAGE_PAD + 44, width: CARD_WIDTH, height: 152 })
-const anchorLocal = ref<BoxRect>({ left: STAGE_PAD + CARD_WIDTH - 36, top: STAGE_PAD, width: 36, height: 36 })
-
-const gooPath = ref('')
-const platterClipPath = ref('')
-const shadowOpacity = ref(0)
-const rimOpacity = ref(0)
-
-const contentTransform = ref('translate3d(0px, 0px, 0px) scale(1)')
-const contentOpacity = ref(0)
-const contentBlur = ref(0)
-
-// Single continuous Shared-Element Hero Avatar (flies smoothly from orb <-> menu header!)
-const heroAvatarRect = ref<BoxRect>({ left: 0, top: 0, width: 36, height: 36 })
+const shellRef = ref<HTMLElement | null>(null)
+const bodyRef = ref<HTMLElement | null>(null)
+const heroRef = ref<HTMLElement | null>(null)
 
 let rafId: number | null = null
-let animStartMs = 0
-let prevOpenProgress = 0
-let lastOpenSnap: MorphSnapshot | null = null
-let closingStart: MorphSnapshot | null = null
+let phase: 'idle' | 'opening' | 'open' | 'closing' = 'idle'
+let curProgress = 0
+
+// Plain geometry state (updated only on open / resize — never per frame)
+let geom = {
+  cardLeft: 0,
+  cardTop: 0,
+  cardHeight: 152,
+  orbLeft: 0,
+  orbTop: 0,
+  orbW: 36,
+  orbH: 36,
+  shellStartDx: 0,
+  shellStartDy: 0,
+  shellStartSx: 0.24,
+  shellStartSy: 0.24,
+  heroEndDx: 0,
+  heroEndDy: 0,
+  heroEndScale: 32 / 36,
+}
 
 const hasAdminUpdate = computed(
   () => authStore.isAdmin && (updateStore.hasUpdate || updateStore.upgrading)
@@ -139,16 +92,11 @@ function stopLoop() {
   }
 }
 
-function getHeroTargetLocal(): BoxRect {
-  return {
-    left: cardLocal.value.left + HERO_SLOT_OFFSET_X,
-    top: cardLocal.value.top + HERO_SLOT_OFFSET_Y,
-    width: HERO_SLOT_SIZE,
-    height: HERO_SLOT_SIZE,
-  }
-}
+function measureAndLayout() {
+  const shell = shellRef.value
+  const hero = heroRef.value
+  if (!shell || !hero) return
 
-function computeGeometry() {
   const vw = typeof window !== 'undefined' ? window.innerWidth : 1280
   const vh = typeof window !== 'undefined' ? window.innerHeight : 800
   const a = props.anchor ?? {
@@ -159,258 +107,133 @@ function computeGeometry() {
     width: 36,
     height: 36,
   }
-  const ch = cardHeight.value
-  const cLeft = clamp(a.right - CARD_WIDTH, 12, Math.max(12, vw - CARD_WIDTH - 12))
-  const cTop = Math.min(a.bottom + ANCHOR_GAP, Math.max(12, vh - ch - 16))
 
-  const sLeft = Math.min(a.left, cLeft) - STAGE_PAD
-  const sTop = Math.min(a.top, cTop) - STAGE_PAD
-  const sRight = Math.max(a.right, cLeft + CARD_WIDTH) + STAGE_PAD
-  const sBottom = Math.max(a.bottom, cTop + ch) + STAGE_PAD
+  const ch = Math.max(132, Math.ceil(shell.offsetHeight))
+  const cardLeft = clamp(a.right - CARD_WIDTH, 12, Math.max(12, vw - CARD_WIDTH - 12))
+  const cardTop = Math.min(a.bottom + ANCHOR_GAP, Math.max(12, vh - ch - 16))
 
-  stageRect.value = {
-    left: sLeft,
-    top: sTop,
-    width: sRight - sLeft,
-    height: sBottom - sTop,
+  const orbCx = a.left + a.width * 0.5
+  const orbCy = a.top + a.height * 0.5
+  const cardCx = cardLeft + CARD_WIDTH * 0.5
+  const cardCy = cardTop + ch * 0.5
+
+  const heroTargetCx = cardLeft + HERO_SLOT_OFFSET_X + HERO_SLOT_SIZE * 0.5
+  const heroTargetCy = cardTop + HERO_SLOT_OFFSET_Y + HERO_SLOT_SIZE * 0.5
+
+  geom = {
+    cardLeft,
+    cardTop,
+    cardHeight: ch,
+    orbLeft: a.left,
+    orbTop: a.top,
+    orbW: a.width,
+    orbH: a.height,
+    shellStartDx: orbCx - cardCx,
+    shellStartDy: orbCy - cardCy,
+    shellStartSx: a.width / CARD_WIDTH,
+    shellStartSy: a.height / ch,
+    heroEndDx: heroTargetCx - orbCx,
+    heroEndDy: heroTargetCy - orbCy,
+    heroEndScale: HERO_SLOT_SIZE / Math.max(1, a.width),
   }
-  anchorLocal.value = {
-    left: a.left - sLeft,
-    top: a.top - sTop,
-    width: a.width,
-    height: a.height,
-  }
-  cardLocal.value = {
-    left: cLeft - sLeft,
-    top: cTop - sTop,
-    width: CARD_WIDTH,
-    height: ch,
-  }
+
+  shell.style.left = `${cardLeft}px`
+  shell.style.top = `${cardTop}px`
+  shell.style.width = `${CARD_WIDTH}px`
+
+  hero.style.left = `${a.left}px`
+  hero.style.top = `${a.top}px`
+  hero.style.width = `${a.width}px`
+  hero.style.height = `${a.height}px`
 }
 
-function evalOpenFrame(timeSec: number): MorphSnapshot {
-  const anchor = anchorLocal.value
-  const card = cardLocal.value
-  const aCenter = rectCenter(anchor)
-  const cCenter = rectCenter(card)
-  const heroTarget = getHeroTargetLocal()
-  const hCenter = rectCenter(heroTarget)
+function applyFrame(p: number, dipPx: number, isClosing: boolean) {
+  const shell = shellRef.value
+  const body = bodyRef.value
+  const hero = heroRef.value
+  if (!shell || !body || !hero) return
 
-  const progress = openSpring.x(timeSec)
-  const orbShortest = Math.min(anchor.width, anchor.height)
-  const scale = lerp((PLATTER_IN_CONTROL * orbShortest) / card.width, 1, progress)
-  const height = lerp(card.width, card.height, progress)
+  curProgress = p
 
-  const toCardY = cCenter.y - aCenter.y
-  const dist = Math.abs(toCardY)
-  const dip =
-    Math.sign(toCardY || 1) *
-    (Math.min(1, dist / 30) * 20 + 0.11 * dist) *
-    riseAndFall(timeSec, 0.105, 3.1)
+  const dx = lerp(geom.shellStartDx, 0, p)
+  const dy = lerp(geom.shellStartDy, 0, p) + dipPx
+  const sx = Math.max(0.06, lerp(geom.shellStartSx, 1, p))
+  const sy = Math.max(0.06, lerp(geom.shellStartSy, 1, p))
 
-  const platter = rectFromCenter(
-    lerp(aCenter.x, cCenter.x, progress),
-    lerp(aCenter.y, cCenter.y, progress) + dip,
-    Math.max(1, card.width * scale),
-    Math.max(1, height * scale)
-  )
+  const shellOpacity = isClosing ? clamp(p * 1.4, 0, 1) : clamp(p * 1.55, 0, 1)
+  const bodyOpacity = isClosing
+    ? clamp((p - 0.24) / 0.52, 0, 1)
+    : clamp((p - 0.14) / 0.66, 0, 1)
 
-  const cornerSpringVal = cornersSpring.x(Math.max(0, timeSec - CORNERS_DELAY))
-  const corners = CARD_RADIUS + card.width * CORNERS_REACH_PER_WIDTH * cornerSpringVal
-  const radius = Math.max(0, Math.min(height / 2, corners) * scale)
+  shell.style.transform = `translate3d(${dx.toFixed(2)}px, ${dy.toFixed(2)}px, 0) scale(${sx.toFixed(4)}, ${sy.toFixed(4)})`
+  shell.style.opacity = shellOpacity.toFixed(3)
+  body.style.opacity = bodyOpacity.toFixed(3)
 
-  const extentW = anchor.width * lerp(1, DROPLET_SHARE, progress)
-  const extentH = anchor.height * lerp(1, DROPLET_SHARE, progress)
-  const sunkX = lerp(aCenter.x, cCenter.x, DROPLET_SHARE)
-  const sunkY = lerp(aCenter.y, cCenter.y, DROPLET_SHARE)
-  const inset = Math.max(anchor.width, anchor.height) * DROPLET_SHARE * 0.5 + 10
-  const targetX = clamp(sunkX, card.left + inset, card.left + card.width - inset)
-  const targetY = clamp(sunkY, card.top + inset, card.top + card.height - inset)
-
-  const droplet = rectFromCenter(
-    lerp(aCenter.x, targetX, progress),
-    lerp(aCenter.y, targetY, progress),
-    Math.max(1, extentW),
-    Math.max(1, extentH)
-  )
-
-  // Shared-Element Hero Avatar glides smoothly from top-right orb straight into the menu header slot!
-  const heroAvatar = rectFromCenter(
-    lerp(aCenter.x, hCenter.x, progress),
-    lerp(aCenter.y, hCenter.y, progress) + dip * 0.42,
-    lerp(anchor.width, heroTarget.width, progress),
-    lerp(anchor.height, heroTarget.height, progress)
-  )
-
-  return { platter, radius, droplet, heroAvatar, progress }
-}
-
-function applyOpenFrame(timeSec: number): { progress: number; cornerResidual: number } {
-  const card = cardLocal.value
-  const snap = evalOpenFrame(timeSec)
-  lastOpenSnap = snap
-
-  const settled = clamp(snap.progress, 0, 1)
-  gooPath.value = buildLiquidGooPath(snap.platter, snap.radius, snap.droplet, DROPLET_BLEND, 5.5)
-  platterClipPath.value = roundedRectPath(snap.platter, snap.radius)
-  shadowOpacity.value = settled
-  rimOpacity.value = clamp(settled * 1.15, 0, 1)
-
-  const contentScale = snap.platter.width / card.width
-  const pCenter = rectCenter(snap.platter)
-  const tx = pCenter.x - (card.width * contentScale) / 2
-  const ty = pCenter.y - (card.height * contentScale) / 2
-  contentTransform.value = `translate3d(${tx.toFixed(2)}px, ${ty.toFixed(2)}px, 0px) scale(${contentScale.toFixed(4)})`
-  contentOpacity.value = settled
-  contentBlur.value = Math.hypot(
-    OPEN_CONTENT_BLUR * (1 - settled),
-    OPEN_BLUR_BUMP * riseAndFall(timeSec, 0.069, 2.1)
-  )
-
-  heroAvatarRect.value = snap.heroAvatar
-
-  const cornerResidual = cornersSpring.x(Math.max(0, timeSec - CORNERS_DELAY))
-  return { progress: snap.progress, cornerResidual }
+  const hx = geom.heroEndDx * p
+  const hy = geom.heroEndDy * p + dipPx * 0.42
+  const hs = Math.max(0.1, lerp(1, geom.heroEndScale, p))
+  hero.style.transform = `translate3d(${hx.toFixed(2)}px, ${hy.toFixed(2)}px, 0) scale(${hs.toFixed(4)})`
 }
 
 function applySettledOpen() {
-  const card = cardLocal.value
-  gooPath.value = roundedRectPath(card, CARD_RADIUS)
-  platterClipPath.value = gooPath.value
-  shadowOpacity.value = 1
-  rimOpacity.value = 1
-  contentTransform.value = `translate3d(${card.left.toFixed(2)}px, ${card.top.toFixed(2)}px, 0px) scale(1)`
-  contentOpacity.value = 1
-  contentBlur.value = 0
-  heroAvatarRect.value = getHeroTargetLocal()
-}
+  const shell = shellRef.value
+  const body = bodyRef.value
+  const hero = heroRef.value
+  if (!shell || !body || !hero) return
 
-function applyReturnFrame(timeSec: number) {
-  const anchor = anchorLocal.value
-  const card = cardLocal.value
-  const aCenter = rectCenter(anchor)
-  const heroTarget = getHeroTargetLocal()
-  const start = closingStart ?? {
-    platter: card,
-    radius: CARD_RADIUS,
-    droplet: rectFromCenter(
-      lerp(aCenter.x, rectCenter(card).x, DROPLET_SHARE),
-      lerp(aCenter.y, rectCenter(card).y, DROPLET_SHARE),
-      anchor.width * DROPLET_SHARE,
-      anchor.height * DROPLET_SHARE
-    ),
-    heroAvatar: heroTarget,
-    progress: 1,
-  }
-
-  const from = start.platter
-  const fCenter = rectCenter(from)
-  const fromDropletCenter = rectCenter(start.droplet)
-  const fromHeroCenter = rectCenter(start.heroAvatar)
-
-  // Smooth tail damping so the returning droplet lands gently with zero abrupt snap
-  const ringing = 1 - easeInQuad((timeSec - 0.44) / 0.12)
-  const progress = 1 + (dropletSpring.x(timeSec) - 1) * ringing
-
-  const toCardY = fCenter.y - aCenter.y
-  const away = Math.sign(toCardY || 1)
-  const dip = Math.min(0.2 * Math.abs(toCardY), 20) * riseAndFall(timeSec, 0.075, 2.4)
-  const lift = Math.min(0.24 * Math.abs(toCardY), 17) * riseAndFall(timeSec, 0.185, 4.6)
-
-  const orbShortest = Math.min(anchor.width, anchor.height)
-  const scale = lerp(
-    1,
-    (PLATTER_IN_CONTROL * orbShortest) / Math.max(from.width, from.height),
-    progress
-  )
-
-  const platter = rectFromCenter(
-    lerp(fCenter.x, aCenter.x, progress),
-    lerp(fCenter.y, aCenter.y, progress) + away * dip * ringing,
-    Math.max(1, from.width * scale),
-    Math.max(1, lerp(from.height, from.width, progress) * scale)
-  )
-  const platterRadius = Math.max(0, lerp(start.radius, from.width / 2, progress) * scale)
-
-  const droplet = rectFromCenter(
-    lerp(fromDropletCenter.x, aCenter.x, progress),
-    lerp(fromDropletCenter.y, aCenter.y, progress) - away * lift * ringing,
-    Math.max(1, lerp(start.droplet.width, anchor.width, progress)),
-    Math.max(1, lerp(start.droplet.height, anchor.height, progress))
-  )
-
-  const absorbed = easeInOutSine((timeSec / DISMISS_DURATION - 0.62) / 0.32)
-  const blend = DROPLET_BLEND * Math.min(1, timeSec / 0.05) * (1 - absorbed)
-
-  gooPath.value = buildLiquidGooPath(platter, platterRadius, droplet, blend, 5.5)
-  platterClipPath.value = roundedRectPath(platter, platterRadius)
-
-  const remaining = clamp(1 - progress, 0, 1)
-  shadowOpacity.value = remaining
-  rimOpacity.value = clamp(0.42 + remaining * 0.58, 0, 1)
-
-  // Menu text swiftly dissolves out while the hero avatar flies home into the top-right orb!
-  const reveal = clamp(start.progress, 0, 1) * (1 - easeOutQuad(timeSec / DROPLET_CONTENT_OUT))
-  const contentScale = platter.width / card.width
-  const pCenter = rectCenter(platter)
-  const tx = pCenter.x - (card.width * contentScale) / 2
-  const ty = pCenter.y - (card.height * contentScale) / 2
-  contentTransform.value = `translate3d(${tx.toFixed(2)}px, ${ty.toFixed(2)}px, 0px) scale(${contentScale.toFixed(4)})`
-  contentOpacity.value = reveal
-  contentBlur.value = OPEN_CONTENT_BLUR * (1 - reveal)
-
-  // Shared-Element Hero Avatar rides smoothly back to top-right orb with subtle upward rebound lift!
-  heroAvatarRect.value = rectFromCenter(
-    lerp(fromHeroCenter.x, aCenter.x, progress),
-    lerp(fromHeroCenter.y, aCenter.y, progress) - away * lift * 0.55 * ringing,
-    Math.max(1, lerp(start.heroAvatar.width, anchor.width, progress)),
-    Math.max(1, lerp(start.heroAvatar.height, anchor.height, progress))
-  )
+  curProgress = 1
+  shell.style.transform = ''
+  shell.style.opacity = '1'
+  body.style.opacity = '1'
+  hero.style.transform = `translate3d(${geom.heroEndDx.toFixed(2)}px, ${geom.heroEndDy.toFixed(2)}px, 0) scale(${geom.heroEndScale.toFixed(4)})`
 }
 
 async function startOpen() {
   stopLoop()
+  const wasClosing = phase === 'closing'
+  const startP = wasClosing ? clamp(curProgress, 0, 1) : 0
+
   mounted.value = true
-  settledOpen.value = false
+  interactive.value = true
+  expanded.value = false
   emit('morph-change', true)
   await nextTick()
-  if (measureRef.value) {
-    cardHeight.value = Math.max(132, Math.ceil(measureRef.value.offsetHeight))
-  }
-  computeGeometry()
+  measureAndLayout()
 
   if (prefersReducedMotion()) {
-    phase.value = 'open'
-    settledOpen.value = true
+    phase = 'open'
     applySettledOpen()
+    expanded.value = true
     return
   }
 
-  phase.value = 'opening'
-  animStartMs = performance.now()
-  prevOpenProgress = 0
-  applyOpenFrame(0.001)
+  phase = 'opening'
+  const spring =
+    startP > 0.01
+      ? createSpring({ mass: 1, stiffness: 360, dampingRatio: 0.78 }, startP, 1)
+      : openSpring
+  const animStartMs = performance.now()
+  let prevP = startP
+  applyFrame(startP, 0, false)
 
   const tick = (now: number) => {
     const t = (now - animStartMs) / 1000
-    const { progress, cornerResidual } = applyOpenFrame(t)
-    const vel = Math.abs(progress - prevOpenProgress)
-    prevOpenProgress = progress
+    const p = spring.x(t)
+    const dip = 7.5 * riseAndFall(t, 0.095, 2.8) * (1 - startP)
+    const vel = Math.abs(p - prevP)
+    prevP = p
 
-    // Wait for BOTH springs to converge naturally (no abrupt tail freeze!)
     const naturallySettled =
-      t >= OPEN_MIN_DURATION &&
-      Math.abs(progress - 1) < 0.0008 &&
-      vel < 0.0006 &&
-      Math.abs(cornerResidual) < 0.0025
+      t >= OPEN_MIN_DURATION && Math.abs(p - 1) < 0.001 && vel < 0.0008
 
     if (naturallySettled || t >= OPEN_MAX_DURATION) {
       applySettledOpen()
-      phase.value = 'open'
-      settledOpen.value = true
+      phase = 'open'
+      expanded.value = true
       rafId = null
       return
     }
+    applyFrame(p, dip, false)
     rafId = window.requestAnimationFrame(tick)
   }
   rafId = window.requestAnimationFrame(tick)
@@ -419,32 +242,43 @@ async function startOpen() {
 function startClose() {
   stopLoop()
   if (!mounted.value) return
-  settledOpen.value = false
+  interactive.value = false
+  expanded.value = false
 
   if (prefersReducedMotion()) {
-    phase.value = 'idle'
+    phase = 'idle'
+    curProgress = 0
     mounted.value = false
     emit('morph-change', false)
     return
   }
 
-  closingStart = phase.value === 'opening' && lastOpenSnap ? lastOpenSnap : null
-  phase.value = 'closing'
-  animStartMs = performance.now()
-  applyReturnFrame(0.001)
+  const startP = clamp(curProgress > 0 ? curProgress : 1, 0.05, 1)
+  const closeSpring = createSpring({ mass: 1, stiffness: 340, dampingRatio: 0.9 }, startP, 0)
+
+  phase = 'closing'
+  const animStartMs = performance.now()
+  let prevP = startP
 
   const tick = (now: number) => {
     const t = (now - animStartMs) / 1000
-    if (t >= DISMISS_DURATION) {
-      phase.value = 'idle'
+    const p = closeSpring.x(t)
+    const lift = -4.5 * riseAndFall(t, 0.085, 3.0) * startP
+    const vel = Math.abs(p - prevP)
+    prevP = p
+
+    const naturallySettled =
+      t >= CLOSE_MIN_DURATION && Math.abs(p) < 0.002 && vel < 0.001
+
+    if (naturallySettled || t >= CLOSE_MAX_DURATION) {
+      phase = 'idle'
+      curProgress = 0
       mounted.value = false
-      closingStart = null
-      lastOpenSnap = null
       emit('morph-change', false)
       rafId = null
       return
     }
-    applyReturnFrame(t)
+    applyFrame(Math.max(0, p), lift, true)
     rafId = window.requestAnimationFrame(tick)
   }
   rafId = window.requestAnimationFrame(tick)
@@ -453,7 +287,7 @@ function startClose() {
 function onPointerDownOutside(ev: PointerEvent) {
   if (!props.show) return
   const target = ev.target as Node | null
-  if (menuCardRef.value && target && menuCardRef.value.contains(target)) {
+  if (shellRef.value && target && shellRef.value.contains(target)) {
     return
   }
   if (target instanceof Element && target.closest('button[aria-label="用户菜单"]')) {
@@ -471,8 +305,8 @@ function onKeyDown(ev: KeyboardEvent) {
 
 function onResize() {
   if (!mounted.value) return
-  computeGeometry()
-  if (phase.value === 'open') {
+  measureAndLayout()
+  if (phase === 'open') {
     applySettledOpen()
   }
 }
@@ -492,12 +326,9 @@ watch(
 watch(hasAdminUpdate, async () => {
   if (!mounted.value) return
   await nextTick()
-  if (measureRef.value) {
-    cardHeight.value = Math.max(132, Math.ceil(measureRef.value.offsetHeight))
-    computeGeometry()
-    if (phase.value === 'open') {
-      applySettledOpen()
-    }
+  measureAndLayout()
+  if (phase === 'open') {
+    applySettledOpen()
   }
 })
 
@@ -513,186 +344,86 @@ onBeforeUnmount(() => {
   document.removeEventListener('keydown', onKeyDown)
   window.removeEventListener('resize', onResize)
 })
-
-const stageBoxStyle = computed(() => ({
-  left: `${stageRect.value.left}px`,
-  top: `${stageRect.value.top}px`,
-  width: `${stageRect.value.width}px`,
-  height: `${stageRect.value.height}px`,
-}))
-
-const glassLayerStyle = computed(() => {
-  if (settledOpen.value) {
-    return {
-      left: `${cardLocal.value.left}px`,
-      top: `${cardLocal.value.top}px`,
-      width: `${cardLocal.value.width}px`,
-      height: `${cardLocal.value.height}px`,
-      borderRadius: `${CARD_RADIUS}px`,
-      clipPath: 'none',
-    }
-  }
-  return {
-    left: '0px',
-    top: '0px',
-    width: `${stageRect.value.width}px`,
-    height: `${stageRect.value.height}px`,
-    borderRadius: '0px',
-    clipPath: gooPath.value ? `path("${gooPath.value}")` : 'none',
-  }
-})
-
-const contentClipStyle = computed(() => ({
-  clipPath: settledOpen.value
-    ? 'none'
-    : platterClipPath.value
-      ? `path("${platterClipPath.value}")`
-      : 'none',
-}))
-
-const menuInnerStyle = computed(() => ({
-  width: `${CARD_WIDTH}px`,
-  transform: contentTransform.value,
-  opacity: contentOpacity.value,
-  filter: contentBlur.value > 0.08 ? `blur(${contentBlur.value.toFixed(2)}px)` : 'none',
-  pointerEvents: phase.value === 'open' || phase.value === 'opening' ? ('auto' as const) : ('none' as const),
-}))
-
-const heroAvatarStyle = computed(() => ({
-  left: `${heroAvatarRect.value.left.toFixed(2)}px`,
-  top: `${heroAvatarRect.value.top.toFixed(2)}px`,
-  width: `${heroAvatarRect.value.width.toFixed(2)}px`,
-  height: `${heroAvatarRect.value.height.toFixed(2)}px`,
-}))
 </script>
 
 <template>
   <Teleport to="body">
     <div v-if="mounted" class="liquid-morph-viewport">
-      <!-- Hidden natural-height measurer matching real menu structure -->
-      <div ref="measureRef" class="morph-measurer" aria-hidden="true">
-        <div class="morph-user-stub" />
-        <div class="morph-sep" />
-        <div class="morph-item-stub" />
-        <div v-if="hasAdminUpdate" class="morph-item-stub" />
-        <div class="morph-item-stub" />
-      </div>
-
-      <div class="liquid-morph-stage" :style="stageBoxStyle">
-        <!-- 1. Outer ambient shadow cast ONLY outside the glass silhouette -->
-        <svg
-          v-if="!settledOpen && gooPath"
-          class="morph-svg-shadow"
-          :viewBox="`0 0 ${stageRect.width} ${stageRect.height}`"
-          :style="{ opacity: shadowOpacity }"
-          aria-hidden="true"
-        >
-          <path :d="gooPath" class="morph-shadow-path" />
-        </svg>
-
-        <!-- 2. High-transparency Frosted Glass surface clipped to exact SDF silhouette -->
-        <div
-          class="morph-glass-pane"
-          :class="{ settled: settledOpen }"
-          :style="glassLayerStyle"
-          aria-hidden="true"
-        />
-
-        <!-- 3. Subtle frosted glass rim trace during morph -->
-        <svg
-          v-if="!settledOpen && gooPath"
-          class="morph-svg-rim"
-          :viewBox="`0 0 ${stageRect.width} ${stageRect.height}`"
-          :style="{ opacity: rimOpacity }"
-          aria-hidden="true"
-        >
-          <defs>
-            <linearGradient id="nfr-glass-rim-grad" x1="0%" y1="0%" x2="100%" y2="100%">
-              <stop offset="0%" stop-color="var(--nfr-glass-rim-hi)" />
-              <stop offset="48%" stop-color="var(--nfr-glass-rim-mid)" />
-              <stop offset="100%" stop-color="var(--nfr-glass-rim-lo)" />
-            </linearGradient>
-          </defs>
-          <path :d="gooPath" fill="none" stroke="url(#nfr-glass-rim-grad)" stroke-width="1" />
-        </svg>
-
-        <!-- 4. Menu Content (Avatar+Username header, User Profile, Logout) -->
-        <div class="morph-content-clip" :style="contentClipStyle">
-          <div
-            ref="menuCardRef"
-            class="avatar-popover morph-menu-card"
-            :class="{ expanded: settledOpen }"
-            :style="menuInnerStyle"
-            role="menu"
-            aria-label="账号选项"
-          >
-            <!-- Identity Header: left slot reserved for the flying Hero Avatar -->
-            <div class="morph-user-row">
-              <span class="morph-avatar-slot" aria-hidden="true" />
-              <div class="morph-user-meta">
-                <div class="morph-username">{{ authStore.user?.username || '用户' }}</div>
-                <div class="morph-user-role">
-                  {{ authStore.isAdmin ? '管理员' : '普通用户' }}
-                </div>
+      <!-- Single GPU-composited Frosted Glass Menu Shell (zero SVG/clip-path/filter overhead) -->
+      <div
+        ref="shellRef"
+        class="avatar-popover morph-menu-shell"
+        :class="{ interactive, expanded }"
+        role="menu"
+        aria-label="账号选项"
+      >
+        <div ref="bodyRef" class="morph-menu-body">
+          <!-- Identity Header: left 32x32 slot reserved for the flying Hero Avatar -->
+          <div class="morph-user-row">
+            <span class="morph-avatar-slot" aria-hidden="true" />
+            <div class="morph-user-meta">
+              <div class="morph-username">{{ authStore.user?.username || '用户' }}</div>
+              <div class="morph-user-role">
+                {{ authStore.isAdmin ? '管理员' : '普通用户' }}
               </div>
             </div>
-
-            <div class="morph-sep" />
-
-            <button
-              type="button"
-              class="morph-item"
-              role="menuitem"
-              @click="emit('go-profile')"
-            >
-              <span class="morph-item-icon">
-                <NIcon :size="17"><PersonOutline /></NIcon>
-              </span>
-              <span class="morph-item-label">用户资料</span>
-            </button>
-
-            <button
-              v-if="hasAdminUpdate"
-              type="button"
-              class="morph-item accent"
-              role="menuitem"
-              @click="emit('open-update')"
-            >
-              <span class="morph-item-icon">
-                <NIcon :size="17"><CloudDownloadOutline /></NIcon>
-              </span>
-              <span class="morph-item-label">
-                {{ updateStore.upgrading ? `正在升级 ${updateStore.upgradeProgress.percent}%` : '发现新版本' }}
-              </span>
-              <span class="morph-item-dot" aria-hidden="true" />
-            </button>
-
-            <button
-              type="button"
-              class="morph-item danger"
-              role="menuitem"
-              @click="emit('logout')"
-            >
-              <span class="morph-item-icon">
-                <NIcon :size="17"><LogOutOutline /></NIcon>
-              </span>
-              <span class="morph-item-label">退出登录</span>
-            </button>
           </div>
-        </div>
 
-        <!-- 5. Continuous Shared-Element Hero Avatar (flies top-right orb <-> menu header!) -->
-        <div class="morph-hero-avatar" :style="heroAvatarStyle" aria-hidden="true">
-          <span class="morph-orb-inner">
-            <img
-              v-if="authStore.user?.has_avatar && authStore.user?.avatar_url"
-              :src="authStore.user.avatar_url"
-              :alt="authStore.user.username"
-              class="morph-orb-img"
-            />
-            <span v-else class="morph-orb-fallback">{{ userInitial }}</span>
-          </span>
+          <div class="morph-sep" />
+
+          <button
+            type="button"
+            class="morph-item"
+            role="menuitem"
+            @click="emit('go-profile')"
+          >
+            <span class="morph-item-icon">
+              <NIcon :size="17"><PersonOutline /></NIcon>
+            </span>
+            <span class="morph-item-label">用户资料</span>
+          </button>
+
+          <button
+            v-if="hasAdminUpdate"
+            type="button"
+            class="morph-item accent"
+            role="menuitem"
+            @click="emit('open-update')"
+          >
+            <span class="morph-item-icon">
+              <NIcon :size="17"><CloudDownloadOutline /></NIcon>
+            </span>
+            <span class="morph-item-label">
+              {{ updateStore.upgrading ? `正在升级 ${updateStore.upgradeProgress.percent}%` : '发现新版本' }}
+            </span>
+            <span class="morph-item-dot" aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
+            class="morph-item danger"
+            role="menuitem"
+            @click="emit('logout')"
+          >
+            <span class="morph-item-icon">
+              <NIcon :size="17"><LogOutOutline /></NIcon>
+            </span>
+            <span class="morph-item-label">退出登录</span>
+          </button>
         </div>
+      </div>
+
+      <!-- Continuous Shared-Element Hero Avatar (flies top-right orb <-> menu header purely via GPU transform) -->
+      <div ref="heroRef" class="morph-hero-avatar" aria-hidden="true">
+        <span class="morph-orb-inner">
+          <img
+            v-if="authStore.user?.has_avatar && authStore.user?.avatar_url"
+            :src="authStore.user.avatar_url"
+            :alt="authStore.user.username"
+            class="morph-orb-img"
+          />
+          <span v-else class="morph-orb-fallback">{{ userInitial }}</span>
+        </span>
       </div>
     </div>
   </Teleport>
@@ -707,64 +438,33 @@ const heroAvatarStyle = computed(() => ({
   pointer-events: none;
 }
 
-.morph-measurer {
+/* Single Frosted Glass Shell — authentic FlClash translucency + pure GPU transform animation */
+.morph-menu-shell {
   position: fixed;
-  top: -9999px;
-  left: -9999px;
   width: 152px;
   padding: 6px;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  visibility: hidden;
-  pointer-events: none;
-}
-
-.morph-user-stub {
-  height: 42px;
-}
-
-.morph-item-stub {
-  height: 36px;
-}
-
-.liquid-morph-stage {
-  position: fixed;
-  pointer-events: none;
-}
-
-.morph-svg-shadow,
-.morph-svg-rim {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  overflow: visible;
-  pointer-events: none;
-}
-
-.morph-svg-shadow {
-  filter: var(--nfr-glass-drop-shadow);
-}
-
-.morph-shadow-path {
-  fill: var(--nfr-glass-shadow-mask);
-}
-
-/* Authentic FlClash Low-Blur Translucent Frosted Glass + Micro-Grain */
-/* NOTE: Never set will-change: clip-path here! On mobile Chromium it creates an
-   isolated compositor root that breaks backdrop-filter sampling of the page behind it. */
-.morph-glass-pane {
-  position: absolute;
-  pointer-events: none;
+  border-radius: 18px;
   background: var(--nfr-liquid-menu-bg);
   backdrop-filter: blur(var(--nfr-glass-menu-blur)) saturate(var(--nfr-glass-sat))
     brightness(var(--nfr-liquid-brightness));
   -webkit-backdrop-filter: blur(var(--nfr-glass-menu-blur)) saturate(var(--nfr-glass-sat))
     brightness(var(--nfr-liquid-brightness));
+  border: 1px solid var(--nfr-glass-border);
+  box-shadow:
+    inset 0 1px 0 var(--nfr-glass-highlight),
+    0 0 0 0.5px var(--nfr-glass-outer-stroke),
+    var(--nfr-glass-shadow);
+  transform-origin: 50% 50%;
+  opacity: 0;
+  pointer-events: none;
+  contain: layout style;
 }
 
-.morph-glass-pane::after {
+.morph-menu-shell.interactive {
+  pointer-events: auto;
+}
+
+.morph-menu-shell::after {
   content: '';
   position: absolute;
   inset: 0;
@@ -774,17 +474,18 @@ const heroAvatarStyle = computed(() => ({
   pointer-events: none;
 }
 
-.morph-glass-pane.settled {
-  border: 1px solid var(--nfr-glass-border);
-  box-shadow:
-    inset 0 1px 0 var(--nfr-glass-highlight),
-    0 0 0 0.5px var(--nfr-glass-outer-stroke),
-    var(--nfr-glass-shadow);
+.morph-menu-body {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  opacity: 0;
 }
 
 /* Continuous Shared-Element Hero Avatar */
 .morph-hero-avatar {
-  position: absolute;
+  position: fixed;
   z-index: 4;
   padding: 2px;
   border-radius: 50%;
@@ -797,7 +498,8 @@ const heroAvatarStyle = computed(() => ({
   align-items: center;
   justify-content: center;
   pointer-events: none;
-  will-change: left, top, width, height;
+  transform-origin: 50% 50%;
+  will-change: transform;
 }
 
 .morph-orb-inner {
@@ -824,25 +526,6 @@ const heroAvatarStyle = computed(() => ({
   font-weight: 700;
   line-height: 1;
   user-select: none;
-}
-
-.morph-content-clip {
-  position: absolute;
-  inset: 0;
-  z-index: 2;
-  pointer-events: none;
-}
-
-.morph-menu-card {
-  position: absolute;
-  top: 0;
-  left: 0;
-  padding: 6px;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  transform-origin: top left;
-  will-change: transform, opacity, filter;
 }
 
 .morph-user-row {
