@@ -1,6 +1,6 @@
 /**
- * Analytical damped harmonic oscillator & envelope helpers (matching prism_ui
- * SpringSimulation + riseAndFall) for locked 60/120fps GPU transform animations.
+ * Analytical damped harmonic oscillator & envelope helpers (exact 1:1 port of
+ * FlClash / prism_ui SpringSimulation + riseAndFall) for locked 60/120fps motion.
  */
 
 export interface SpringSpec {
@@ -11,6 +11,13 @@ export interface SpringSpec {
 
 export interface SpringEvaluator {
   x(timeSeconds: number): number
+}
+
+export interface BoxRect {
+  left: number
+  top: number
+  width: number
+  height: number
 }
 
 /**
@@ -67,7 +74,8 @@ export function createSpring(
 }
 
 /**
- * Peaks at 1.0 when time === peak, smoothly rising from 0 and decaying back to 0.
+ * Exact prism_ui motion.dart riseAndFall: peaks at 1.0 when time === peak,
+ * smoothly rising from 0 and decaying back to 0.
  */
 export function riseAndFall(time: number, peak: number, sharpness: number): number {
   if (time <= 0 || peak <= 0) return 0
@@ -81,4 +89,17 @@ export function lerp(a: number, b: number, t: number): number {
 
 export function clamp(val: number, min: number, max: number): number {
   return val < min ? min : val > max ? max : val
+}
+
+export function rectCenter(r: BoxRect): { x: number; y: number } {
+  return { x: r.left + r.width * 0.5, y: r.top + r.height * 0.5 }
+}
+
+export function rectFromCenter(cx: number, cy: number, width: number, height: number): BoxRect {
+  return {
+    left: cx - width * 0.5,
+    top: cy - height * 0.5,
+    width,
+    height,
+  }
 }
