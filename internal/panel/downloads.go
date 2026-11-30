@@ -12,7 +12,7 @@ import (
 
 const (
 	defaultGitHubRepoURL = "https://github.com/Solitudeit/nfr"
-	defaultReleaseTag    = "v1.0.0-beta.8"
+	defaultReleaseTag    = "v1.0.0-beta.9"
 )
 
 // defaultGitHubDownloadBase resolves the GitHub Releases download base URL.

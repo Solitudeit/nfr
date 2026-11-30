@@ -78,7 +78,9 @@ function refreshAnchor() {
   const r = el.getBoundingClientRect()
   avatarAnchor.value = {
     top: r.top,
-    right: Math.max(0, window.innerWidth - r.right),
+    left: r.left,
+    right: r.right,
+    bottom: r.bottom,
     width: r.width,
     height: r.height,
   }
@@ -531,15 +533,19 @@ async function handleLogout() {
     0 0 0 3px var(--nfr-primary-soft);
 }
 
+/* FlClash ElasticPress: glass orb SWELLS outward under press before launching the droplet */
 .avatar-trigger:active {
-  transform: scale(0.9);
-  transition-duration: 90ms;
+  transform: scale(1.12);
+  box-shadow:
+    inset 0 1px 0 var(--nfr-glass-highlight),
+    0 6px 18px -4px rgba(15, 23, 42, 0.22);
+  transition-duration: 110ms;
 }
 
 .avatar-trigger.morphed {
   opacity: 0;
   pointer-events: none;
-  transition: opacity 60ms linear;
+  transition: opacity 40ms linear;
 }
 
 .avatar-inner {

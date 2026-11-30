@@ -12,22 +12,35 @@
   --nfr-text: #18181b;
   --nfr-text-secondary: #71717a;
 
-  /* Restrained Liquid Glass tokens — Light mode (crisp cool-white, never muddy gray) */
-  --nfr-glass-bg: rgba(255, 255, 255, 0.72);
-  --nfr-glass-bg-strong: rgba(255, 255, 255, 0.84);
-  --nfr-glass-bg-pill: rgba(255, 255, 255, 0.78);
-  --nfr-glass-border: rgba(24, 24, 27, 0.08);
-  --nfr-glass-highlight: rgba(255, 255, 255, 0.94);
+  /* Restrained Liquid Glass tokens — Light mode (prism_ui LiquidGlassStyle.menu translucency) */
+  --nfr-glass-bg: rgba(255, 255, 255, 0.64);
+  --nfr-glass-bg-strong: rgba(255, 255, 255, 0.74);
+  --nfr-glass-bg-pill: rgba(255, 255, 255, 0.64);
+  --nfr-liquid-menu-bg: linear-gradient(
+    155deg,
+    rgba(255, 255, 255, 0.72) 0%,
+    rgba(255, 255, 255, 0.54) 55%,
+    rgba(248, 250, 255, 0.66) 100%
+  );
+  --nfr-liquid-brightness: 1.06;
+  --nfr-glass-rim-hi: rgba(255, 255, 255, 0.96);
+  --nfr-glass-rim-mid: rgba(255, 255, 255, 0.42);
+  --nfr-glass-rim-lo: rgba(24, 24, 27, 0.08);
+  --nfr-glass-shadow-mask: rgba(15, 23, 42, 0.04);
+  --nfr-glass-drop-shadow: drop-shadow(0 14px 28px rgba(15, 23, 42, 0.16))
+    drop-shadow(0 3px 8px rgba(15, 23, 42, 0.07));
+  --nfr-glass-border: rgba(24, 24, 27, 0.085);
+  --nfr-glass-highlight: rgba(255, 255, 255, 0.96);
   --nfr-glass-shadow:
-    0 14px 38px -12px rgba(15, 23, 42, 0.14),
-    0 4px 12px -4px rgba(15, 23, 42, 0.06);
+    0 16px 40px -12px rgba(15, 23, 42, 0.16),
+    0 4px 12px -4px rgba(15, 23, 42, 0.07);
   --nfr-glass-dock-shadow:
     0 12px 32px -8px rgba(15, 23, 42, 0.16),
     0 2px 10px -2px rgba(15, 23, 42, 0.07);
   --nfr-glass-scrim: rgba(15, 23, 42, 0.24);
   --nfr-glass-pill-active: rgba(24, 24, 27, 0.085);
   --nfr-glass-blur: 20px;
-  --nfr-glass-sat: 185%;
+  --nfr-glass-sat: 200%;
 
   --nfr-online-bg: rgba(22, 163, 74, 0.12);
   --nfr-online-text: #15803d;
@@ -74,12 +87,25 @@ html.dark {
   --nfr-text: #fafafa;
   --nfr-text-secondary: #a1a1aa;
 
-  /* Restrained Liquid Glass tokens — Dark mode (translucent obsidian + crisp rim light) */
-  --nfr-glass-bg: rgba(20, 22, 28, 0.72);
-  --nfr-glass-bg-strong: rgba(22, 24, 31, 0.82);
-  --nfr-glass-bg-pill: rgba(24, 27, 34, 0.76);
-  --nfr-glass-border: rgba(255, 255, 255, 0.11);
-  --nfr-glass-highlight: rgba(255, 255, 255, 0.16);
+  /* Restrained Liquid Glass tokens — Dark mode (prism_ui LiquidGlassStyle.menu translucency) */
+  --nfr-glass-bg: rgba(22, 25, 33, 0.62);
+  --nfr-glass-bg-strong: rgba(26, 30, 39, 0.72);
+  --nfr-glass-bg-pill: rgba(26, 30, 40, 0.64);
+  --nfr-liquid-menu-bg: linear-gradient(
+    155deg,
+    rgba(50, 56, 72, 0.68) 0%,
+    rgba(24, 28, 37, 0.56) 55%,
+    rgba(36, 41, 54, 0.66) 100%
+  );
+  --nfr-liquid-brightness: 1.14;
+  --nfr-glass-rim-hi: rgba(255, 255, 255, 0.36);
+  --nfr-glass-rim-mid: rgba(255, 255, 255, 0.14);
+  --nfr-glass-rim-lo: rgba(255, 255, 255, 0.05);
+  --nfr-glass-shadow-mask: rgba(0, 0, 0, 0.14);
+  --nfr-glass-drop-shadow: drop-shadow(0 18px 36px rgba(0, 0, 0, 0.56))
+    drop-shadow(0 4px 12px rgba(0, 0, 0, 0.34));
+  --nfr-glass-border: rgba(255, 255, 255, 0.13);
+  --nfr-glass-highlight: rgba(255, 255, 255, 0.22);
   --nfr-glass-shadow:
     0 20px 48px -12px rgba(0, 0, 0, 0.62),
     0 4px 16px -4px rgba(0, 0, 0, 0.36);
