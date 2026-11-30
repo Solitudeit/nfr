@@ -30,7 +30,7 @@ import { useAuthStore } from '@/stores/auth'
 import { useDashboardStore } from '@/stores/dashboard'
 import { useThemeStore } from '@/stores/theme'
 import { useUpdateStore } from '@/stores/update'
-import AvatarDeck, { type AnchorBox } from '@/components/AvatarDeck.vue'
+import AvatarMorphMenu, { type OrbAnchor } from '@/components/AvatarMorphMenu.vue'
 import UpdateModal from '@/components/UpdateModal.vue'
 import DbSetupModal from '@/components/DbSetupModal.vue'
 
@@ -46,8 +46,9 @@ const collapsed = ref(false)
 const winWidth = ref(typeof window !== 'undefined' ? window.innerWidth : 1280)
 const isDesktop = computed(() => winWidth.value >= 1024)
 
-const avatarDeckOpen = ref(false)
-const avatarAnchor = ref<AnchorBox | null>(null)
+const avatarMenuOpen = ref(false)
+const avatarMorphActive = ref(false)
+const avatarAnchor = ref<OrbAnchor | null>(null)
 const avatarBtnRef = ref<HTMLElement | null>(null)
 
 const userInitial = computed(() => {
@@ -66,7 +67,7 @@ const avatarStatusTone = computed<'update' | 'warn' | 'ok'>(() => {
 
 function onResize() {
   winWidth.value = window.innerWidth
-  if (avatarDeckOpen.value) {
+  if (avatarMenuOpen.value) {
     refreshAnchor()
   }
 }
@@ -77,9 +78,7 @@ function refreshAnchor() {
   const r = el.getBoundingClientRect()
   avatarAnchor.value = {
     top: r.top,
-    left: r.left,
-    right: r.right,
-    bottom: r.bottom,
+    right: Math.max(0, window.innerWidth - r.right),
     width: r.width,
     height: r.height,
   }
@@ -161,29 +160,29 @@ function handleSelectNav(key: string) {
   }
 }
 
-function toggleAvatarDeck() {
-  if (!avatarDeckOpen.value) {
+function toggleAvatarMenu() {
+  if (!avatarMenuOpen.value) {
     refreshAnchor()
-    avatarDeckOpen.value = true
+    avatarMenuOpen.value = true
   } else {
-    avatarDeckOpen.value = false
+    avatarMenuOpen.value = false
   }
 }
 
-function goRouteFromDeck(name: string) {
-  avatarDeckOpen.value = false
-  if (route.name !== name) {
-    void router.push({ name })
+function goProfile() {
+  avatarMenuOpen.value = false
+  if (route.name !== 'profile') {
+    void router.push({ name: 'profile' })
   }
 }
 
-function openUpdateFromDeck() {
-  avatarDeckOpen.value = false
+function openUpdateFromMenu() {
+  avatarMenuOpen.value = false
   updateStore.openModal()
 }
 
 async function handleLogout() {
-  avatarDeckOpen.value = false
+  avatarMenuOpen.value = false
   dashStore.reset()
   await authStore.logout()
   message.success('已退出登录')
@@ -261,11 +260,11 @@ async function handleLogout() {
                 ref="avatarBtnRef"
                 type="button"
                 class="avatar-trigger"
-                :class="{ active: avatarDeckOpen }"
+                :class="{ active: avatarMenuOpen, morphed: avatarMorphActive }"
                 aria-label="用户菜单"
-                :aria-expanded="avatarDeckOpen"
-                aria-haspopup="dialog"
-                @click.stop="toggleAvatarDeck"
+                :aria-expanded="avatarMenuOpen"
+                aria-haspopup="menu"
+                @click.stop="toggleAvatarMenu"
               >
                 <span class="avatar-inner">
                   <img
@@ -334,14 +333,14 @@ async function handleLogout() {
       </button>
     </nav>
 
-    <AvatarDeck
-      :show="avatarDeckOpen"
+    <AvatarMorphMenu
+      :show="avatarMenuOpen"
       :anchor="avatarAnchor"
-      @close="avatarDeckOpen = false"
-      @go-profile="goRouteFromDeck('profile')"
-      @go-tunnels="goRouteFromDeck('tunnels')"
-      @go-settings="goRouteFromDeck('settings')"
-      @open-update="openUpdateFromDeck"
+      :user-initial="userInitial"
+      @close="avatarMenuOpen = false"
+      @morph-change="avatarMorphActive = $event"
+      @go-profile="goProfile"
+      @open-update="openUpdateFromMenu"
       @logout="handleLogout"
     />
     <UpdateModal v-if="authStore.isAdmin" />
@@ -535,6 +534,12 @@ async function handleLogout() {
 .avatar-trigger:active {
   transform: scale(0.9);
   transition-duration: 90ms;
+}
+
+.avatar-trigger.morphed {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 60ms linear;
 }
 
 .avatar-inner {

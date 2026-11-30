@@ -563,38 +563,31 @@ async function main() {
     await page.setViewportSize({ width: 360, height: 800 })
     await assertTrueZeroOverflow('/nfr/users/:id @360px')
 
-    // Test topbar avatar orb -> 3D AvatarDeck card stack (admin sees 3 cards, flips smoothly, zero overflow)
+    // Test topbar avatar orb -> Liquid Glass orb-to-menu morph (compact ~172px, zero full-screen scrim, anchored top-right)
     await page.setViewportSize({ width: 1440, height: 900 })
     await page.click('button[aria-label="用户菜单"]')
-    await page.waitForSelector('.avatar-deck-front', { timeout: 5000 })
-    await page.waitForTimeout(480)
-    const deckBox = await page.locator('.avatar-deck-front').boundingBox()
-    const deckText = await page.locator('.avatar-deck-front').innerText()
-    const adminCardCount = await page.locator('.avatar-deck-stage .deck-card').count()
+    await page.waitForSelector('.avatar-popover.expanded', { timeout: 5000 })
+    await page.waitForTimeout(400)
+    const popBox = await page.locator('.avatar-popover').boundingBox()
+    const popText = await page.locator('.avatar-popover').innerText()
     check(
-      'admin avatar orb expands into 3D card stack with 用户资料 & 退出登录',
+      'avatar orb morphs into compact Liquid Glass menu with 用户资料 & 退出登录',
       Boolean(
-        deckBox &&
-          deckBox.width >= 260 &&
-          deckBox.width <= 340 &&
-          adminCardCount === 3 &&
-          deckText.includes('用户资料') &&
-          deckText.includes('退出登录'),
+        popBox &&
+          popBox.width >= 150 &&
+          popBox.width <= 190 &&
+          popText.includes('用户资料') &&
+          popText.includes('退出登录'),
       ),
-      `box=${JSON.stringify(deckBox)} cards=${adminCardCount} text=${JSON.stringify(deckText)}`,
+      `box=${JSON.stringify(popBox)} text=${JSON.stringify(popText)}`,
     )
-    await assertTrueZeroOverflow('avatar 3D deck @1440px')
-    // Flip to 2nd card and back to 1st card
-    await page.click('button[aria-label="下一张卡片"]')
-    await page.waitForTimeout(260)
-    await page.click('button[aria-label="上一张卡片"]')
-    await page.waitForTimeout(260)
-    await page.click('.avatar-deck-front >> text=退出登录')
+    await assertTrueZeroOverflow('avatar morph menu @1440px')
+    await page.click('.avatar-popover >> text=退出登录')
     await page.waitForURL('**/nfr/login', { timeout: 10000 })
     const afterLogoutPw = await page.locator('input[type="password"]').inputValue()
     check('logout returns to login with empty password input (no JS-stored secret)', afterLogoutPw === '')
 
-    // Sign in as normal user alice: verify symmetric 4-button mobile Dock (用户资料 instead of 系统设置), 2-card AvatarDeck, zero admin tunnels
+    // Sign in as normal user alice: verify symmetric 4-button mobile Dock (用户资料 instead of 系统设置), zero admin tunnels
     await page.locator('input[autocomplete="username"]').fill('alice')
     await page.fill('input[type="password"]', 'alice12345')
     await page.click('button[type="submit"]')
@@ -619,13 +612,12 @@ async function main() {
     const aliceTunnelsText = await page.locator('main').innerText()
     check('normal user alice cannot see admin tunnel JiaoShi2', !aliceTunnelsText.includes('JiaoShi2'))
 
-    // Open Profile page via 3D AvatarDeck at 360px (verify 2 cards + zero overflow while open) and upload local PNG avatar
+    // Open Profile page via Liquid Glass morphed avatar menu at 360px and upload local PNG avatar
     await page.click('button[aria-label="用户菜单"]')
-    await page.waitForSelector('.avatar-deck-front', { timeout: 5000 })
-    const aliceCardCount = await page.locator('.avatar-deck-stage .deck-card').count()
-    check('normal user alice AvatarDeck has 2 cards (account + runtime)', aliceCardCount === 2, `cards=${aliceCardCount}`)
-    await assertTrueZeroOverflow('alice avatar 3D deck @360px')
-    await page.click('.avatar-deck-front >> text=用户资料')
+    await page.waitForSelector('.avatar-popover.expanded', { timeout: 5000 })
+    await page.waitForTimeout(400)
+    await assertTrueZeroOverflow('alice avatar morph menu @360px')
+    await page.click('.avatar-popover >> text=用户资料')
     await page.waitForURL('**/nfr/profile', { timeout: 10000 })
     const pngPath = path.join(tmp, 'avatar.png')
     fs.writeFileSync(
