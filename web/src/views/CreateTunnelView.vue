@@ -52,9 +52,9 @@ const form = reactive({
   local_port: null as number | null,
   local_range: '',
   type: 'tcp' as 'tcp' | 'udp' | 'http',
+  transport: 'tcp' as 'tcp' | 'quic',
   remote_port: null as number | null,
   remote_range: '',
-  range_count: 10,
   primary_host: '',
   bandwidth_kb: null as number | null,
   quota_mb: null as number | null,
@@ -249,9 +249,9 @@ async function handleAllocatePort() {
       network: form.type === 'udp' ? 'udp' : 'tcp',
     }
     if (mode.value === 'range') {
-      const cnt = Math.min(MAX_PORT_RANGE_SPAN, Math.max(2, Math.floor(form.range_count || 10)))
-      form.range_count = cnt
-      body.count = cnt
+      const parsed = parsedRemoteRange.value
+      const cnt = parsed && !parsed.error ? parsed.count : 10
+      body.count = Math.min(MAX_PORT_RANGE_SPAN, Math.max(2, cnt))
     }
     const res = await apiRequest<AllocateResponse>('/ports/allocate', {
       method: 'POST',
@@ -388,6 +388,7 @@ async function handleSubmit() {
         name: form.name.trim(),
         node_id: '',
         type: form.type,
+        transport: form.transport,
         local: localAddr,
         remote_port: remotePort,
         remote_port_end: remotePortEnd > remotePort ? remotePortEnd : 0,
@@ -427,6 +428,7 @@ function resetForAnother() {
   form.local_host = ''
   form.local_port = null
   form.local_range = ''
+  form.transport = 'tcp'
   form.remote_port = null
   form.remote_range = ''
   form.primary_host = ''
@@ -627,30 +629,18 @@ function resetForAnother() {
                 <div class="remote-port-row">
                   <NInput
                     v-model:value="form.remote_range"
-                    placeholder="手动填写，如 2333-2360（上限 100 端口）"
+                    placeholder="直接填写端口段，如 2333-2360（上限 100 端口）"
                     clearable
                     class="port-stepper nfr-mono"
                   />
-                  <div class="range-alloc-group">
-                    <NInputNumber
-                      v-model:value="form.range_count"
-                      :min="2"
-                      :max="MAX_PORT_RANGE_SPAN"
-                      :show-button="false"
-                      aria-label="获取端口数量"
-                      class="range-count-input"
-                    >
-                      <template #suffix>个</template>
-                    </NInputNumber>
-                    <NButton
-                      secondary
-                      class="nfr-touch-btn alloc-btn"
-                      :loading="allocating"
-                      @click="handleAllocatePort"
-                    >
-                      获取空闲端口段
-                    </NButton>
-                  </div>
+                  <NButton
+                    secondary
+                    class="nfr-touch-btn alloc-btn"
+                    :loading="allocating"
+                    @click="handleAllocatePort"
+                  >
+                    获取空闲端口段
+                  </NButton>
                 </div>
                 <div class="range-meta-row">
                   <NTag
@@ -663,7 +653,7 @@ function resetForAnother() {
                     共 {{ parsedRemoteRange.count }} / {{ MAX_PORT_RANGE_SPAN }} 个端口
                   </NTag>
                   <span v-else class="field-hint">
-                    支持手动填写（如 2333-2360），或选择数量后手动点击「获取空闲端口段」
+                    填多少端口即映射多少（最高上限 {{ MAX_PORT_RANGE_SPAN }} 个），也可点击「获取空闲端口段」自动分配
                   </span>
                 </div>
               </div>
@@ -754,13 +744,16 @@ function resetForAnother() {
                 该区域仅推荐技术用户修改，配置错误会导致隧道无法启动。
               </NAlert>
 
-              <NFormItem label="传输协议">
+              <NFormItem label="传输协议" data-field="transport">
                 <div class="transport-box">
-                  <NTag :bordered="false" size="small" type="success">
-                    QUIC（UDP，支持原生 Datagram）· 自动降级 TLS 1.3 + TCP
-                  </NTag>
+                  <NRadioGroup v-model:value="form.transport" size="small" class="proto-group">
+                    <NRadioButton value="tcp">TCP（默认）</NRadioButton>
+                    <NRadioButton value="quic">QUIC</NRadioButton>
+                  </NRadioGroup>
                   <span class="transport-note">
-                    客户端默认优先建立 QUIC 通道，UDP 受限时自动无感回落至 TLS 1.3 + TCP (yamux)
+                    {{ form.transport === 'quic'
+                      ? 'QUIC (UDP) 通道，支持原生 RFC 9221 UDP Datagram 低延迟直通（需服务端控制端口放行 UDP）'
+                      : 'TLS 1.3 + TCP (yamux) 通道，默认模式，兼容性最佳、可稳定穿透各类运营商与防火墙网络' }}
                   </span>
                 </div>
               </NFormItem>

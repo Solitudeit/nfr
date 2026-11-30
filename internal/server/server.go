@@ -945,12 +945,16 @@ func (s *Server) tunnelsFiltered(ownerID string) []api.Tunnel {
 				nodeMissing = true
 			}
 		}
+		effTr := trByNode[t.NodeID]
+		if effTr == "" {
+			effTr = t.EffectiveTransport()
+		}
 		v := api.Tunnel{
 			ID: t.ID, OwnerID: t.OwnerID, Name: t.Name, NodeID: t.NodeID, NodeName: nodeName,
 			Type: t.Type, Local: t.Local, RemotePort: t.RemotePort, RemotePortEnd: t.RemotePortEnd, Hosts: t.Hosts,
 			Enabled: t.Enabled, Awaiting: awaiting, Online: nodeOnline, NodeMissing: nodeMissing, PublicHost: publicHost,
 			BandwidthKB: t.BandwidthKB, QuotaMB: t.QuotaMB, UsedBytes: t.UsedBytes, QuotaPaused: t.QuotaPaused, QuotaReason: t.QuotaReason,
-			LatencyMs: rttByNode[t.NodeID], Transport: trByNode[t.NodeID], FailedPorts: failedCopy[t.ID],
+			LatencyMs: rttByNode[t.NodeID], Transport: effTr, FailedPorts: failedCopy[t.ID],
 			CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt,
 		}
 		if m, ok := stats[t.ID]; ok {

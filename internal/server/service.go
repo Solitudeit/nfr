@@ -286,6 +286,7 @@ func (s *Server) UpdateTunnelForOwner(ownerID, id string, req api.TunnelRequest)
 		cur.Name = next.Name
 		cur.NodeID = next.NodeID
 		cur.Type = next.Type
+		cur.Transport = next.Transport
 		cur.Local = next.Local
 		cur.RemotePort = next.RemotePort
 		cur.RemotePortEnd = next.RemotePortEnd
@@ -489,6 +490,7 @@ func buildTunnel(st *store.State, ownerID string, req api.TunnelRequest, existin
 	name := strings.TrimSpace(req.Name)
 	nodeID := strings.TrimSpace(req.NodeID)
 	typ := strings.TrimSpace(req.Type)
+	trMode := strings.ToLower(strings.TrimSpace(req.Transport))
 	local := strings.TrimSpace(req.Local)
 	port := req.RemotePort
 	portEnd := req.RemotePortEnd
@@ -520,6 +522,9 @@ func buildTunnel(st *store.State, ownerID string, req api.TunnelRequest, existin
 		}
 		if typ == "" {
 			typ = existing.Type
+		}
+		if trMode == "" {
+			trMode = existing.EffectiveTransport()
 		}
 		if local == "" {
 			local = existing.Local
@@ -591,11 +596,17 @@ func buildTunnel(st *store.State, ownerID string, req api.TunnelRequest, existin
 	if typ != store.TunnelTCP && typ != store.TunnelHTTP && typ != store.TunnelUDP {
 		return nil, errBad("type", "type must be tcp, http or udp")
 	}
+	if trMode == "" {
+		trMode = "tcp"
+	}
+	if trMode != "tcp" && trMode != "quic" {
+		return nil, errBad("transport", "传输协议仅支持 tcp 或 quic")
+	}
 	normLocal, err := normalizeLocal(local)
 	if err != nil {
 		return nil, errBad("local", err.Error())
 	}
-	t.Name, t.NodeID, t.Type, t.Local = name, nodeID, typ, normLocal
+	t.Name, t.NodeID, t.Type, t.Transport, t.Local = name, nodeID, typ, trMode, normLocal
 
 	for _, o := range st.Tunnels {
 		if existing != nil && o.ID == existing.ID {

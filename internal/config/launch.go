@@ -13,6 +13,7 @@ const (
 	LaunchTokenPrefix = "nfr1_"
 	launchTokenVer    = byte(1)
 	launchFlagCA      = byte(1 << 0)
+	launchFlagQUIC    = byte(1 << 1)
 )
 
 // LaunchSpec holds the minimal connection parameters needed to bring up one
@@ -23,6 +24,7 @@ type LaunchSpec struct {
 	TunnelID   string
 	Pin        string // 64-char lowercase hex SHA-256 fingerprint (when !CA)
 	CA         bool   // verify server against system CA roots (ACME / public cert)
+	Transport  string // "tcp" (default) | "quic"
 }
 
 // EncodeLaunchToken packs a LaunchSpec into a compact, shell-safe URL-base64
@@ -58,6 +60,9 @@ func EncodeLaunchToken(spec LaunchSpec) (string, error) {
 		}
 		pinBytes = raw
 	}
+	if strings.EqualFold(strings.TrimSpace(spec.Transport), "quic") {
+		flags |= launchFlagQUIC
+	}
 
 	buf := make([]byte, 0, 2+1+len(addr)+1+len(tok)+1+len(tid)+len(pinBytes))
 	buf = append(buf, launchTokenVer, flags)
@@ -89,10 +94,14 @@ func DecodeLaunchToken(raw string) (LaunchSpec, error) {
 		return LaunchSpec{}, fmt.Errorf("unsupported launch token version %d", data[0])
 	}
 	flags := data[1]
-	if flags&^launchFlagCA != 0 {
+	if flags&^(launchFlagCA|launchFlagQUIC) != 0 {
 		return LaunchSpec{}, fmt.Errorf("unsupported launch token flags 0x%02x", flags)
 	}
 	ca := flags&launchFlagCA != 0
+	tr := "tcp"
+	if flags&launchFlagQUIC != 0 {
+		tr = "quic"
+	}
 
 	pos := 2
 	readStr := func(field string) (string, error) {
@@ -140,17 +149,23 @@ func DecodeLaunchToken(raw string) (LaunchSpec, error) {
 		TunnelID:   tid,
 		Pin:        pinHex,
 		CA:         ca,
+		Transport:  tr,
 	}, nil
 }
 
 // AgentConfig converts a LaunchSpec into a ready-to-run Agent configuration
 // that binds to the specified panel-managed tunnel without a local file.
 func (s LaunchSpec) AgentConfig() Agent {
+	tr := strings.ToLower(strings.TrimSpace(s.Transport))
+	if tr == "" {
+		tr = "tcp"
+	}
 	return Agent{
 		ServerAddr: NormalizeAddr(s.ServerAddr),
 		AuthToken:  strings.TrimSpace(s.AuthToken),
 		Name:       "t-" + strings.TrimSpace(s.TunnelID),
 		Pin:        strings.TrimSpace(s.Pin),
 		CA:         s.CA,
+		Transport:  tr,
 	}
 }

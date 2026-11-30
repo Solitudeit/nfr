@@ -150,12 +150,18 @@ func (p *Panel) buildTunnelConfigPayload(t api.Tunnel) tunnelConfigPayload {
 		pin = p.srv.Pin()
 	}
 
+	trMode := "tcp"
+	if strings.EqualFold(strings.TrimSpace(t.Transport), "quic") {
+		trMode = "quic"
+	}
+
 	ag := config.Agent{
 		ServerAddr: serverAddr,
 		AuthToken:  token,
 		Name:       "t-" + t.ID,
 		Pin:        pin,
 		CA:         useCA,
+		Transport:  trMode,
 		Proxies: []config.ProxyConfig{
 			{
 				Name:          t.Name,
@@ -183,6 +189,7 @@ func (p *Panel) buildTunnelConfigPayload(t api.Tunnel) tunnelConfigPayload {
 		TunnelID:   t.ID,
 		Pin:        pin,
 		CA:         useCA,
+		Transport:  trMode,
 	}); err == nil {
 		quickTok = tok
 		quickUnix = "./nfrc up " + tok

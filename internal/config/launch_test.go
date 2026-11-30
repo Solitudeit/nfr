@@ -29,7 +29,7 @@ func TestLaunchTokenRoundTripAndValidation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("DecodeLaunchToken: %v", err)
 	}
-	if got.ServerAddr != spec.ServerAddr || got.AuthToken != spec.AuthToken || got.TunnelID != spec.TunnelID || got.Pin != pin || got.CA {
+	if got.ServerAddr != spec.ServerAddr || got.AuthToken != spec.AuthToken || got.TunnelID != spec.TunnelID || got.Pin != pin || got.CA || got.Transport != "tcp" {
 		t.Fatalf("decoded mismatch: got %+v", got)
 	}
 
@@ -37,16 +37,17 @@ func TestLaunchTokenRoundTripAndValidation(t *testing.T) {
 	if err := ag.Validate(); err != nil {
 		t.Fatalf("AgentConfig().Validate(): %v", err)
 	}
-	if ag.Name != "t-90gv0gv9" {
-		t.Fatalf("AgentConfig().Name = %q, want t-90gv0gv9", ag.Name)
+	if ag.Name != "t-90gv0gv9" || ag.Transport != "tcp" {
+		t.Fatalf("AgentConfig() = %+v, want Name=t-90gv0gv9 Transport=tcp", ag)
 	}
 
-	// Public CA mode omits 32-byte pin and produces an even shorter token.
+	// Public CA + explicit QUIC mode preserves launchFlagQUIC.
 	caTok, err := EncodeLaunchToken(LaunchSpec{
 		ServerAddr: "nfr.example.com:8443",
 		AuthToken:  "nfr_t_catoken",
 		TunnelID:   "abcd1234",
 		CA:         true,
+		Transport:  "quic",
 	})
 	if err != nil {
 		t.Fatalf("EncodeLaunchToken(CA): %v", err)
@@ -55,11 +56,11 @@ func TestLaunchTokenRoundTripAndValidation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("DecodeLaunchToken(CA): %v", err)
 	}
-	if !caGot.CA || caGot.Pin != "" || caGot.TunnelID != "abcd1234" {
-		t.Fatalf("CA decoded mismatch: %+v", caGot)
+	if !caGot.CA || caGot.Pin != "" || caGot.TunnelID != "abcd1234" || caGot.Transport != "quic" {
+		t.Fatalf("CA/QUIC decoded mismatch: %+v", caGot)
 	}
-	if err := caGot.AgentConfig().Validate(); err != nil {
-		t.Fatalf("CA AgentConfig().Validate(): %v", err)
+	if agCA := caGot.AgentConfig(); agCA.Validate() != nil || agCA.Transport != "quic" {
+		t.Fatalf("CA/QUIC AgentConfig mismatch: %+v", agCA)
 	}
 
 	// Error cases.

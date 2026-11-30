@@ -69,6 +69,7 @@ var mysqlDDL = []string{
 		name VARCHAR(128) NOT NULL,
 		node_id VARCHAR(64) NOT NULL DEFAULT '',
 		type VARCHAR(16) NOT NULL,
+		transport VARCHAR(16) NOT NULL DEFAULT '',
 		local_addr VARCHAR(255) NOT NULL,
 		remote_port INT NOT NULL DEFAULT 0,
 		remote_port_end INT NOT NULL DEFAULT 0,
@@ -201,6 +202,9 @@ func ensureMySQLSchema(ctx context.Context, db *sql.DB) error {
 		return err
 	}
 	if err := ensureMySQLColumn(ctx, db, "nfr_users", "total_out_bytes", "BIGINT NOT NULL DEFAULT 0 AFTER total_in_bytes"); err != nil {
+		return err
+	}
+	if err := ensureMySQLColumn(ctx, db, "nfr_tunnels", "transport", "VARCHAR(16) NOT NULL DEFAULT '' AFTER type"); err != nil {
 		return err
 	}
 	if err := ensureMySQLColumn(ctx, db, "nfr_tunnels", "remote_port_end", "INT NOT NULL DEFAULT 0 AFTER remote_port"); err != nil {
@@ -346,11 +350,11 @@ func saveStateToMySQL(ctx context.Context, db *sql.DB, key []byte, in State) err
 		hostsRaw, _ := json.Marshal(t.Hosts)
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO nfr_tunnels (
-				id, owner_id, name, node_id, type, local_addr, remote_port, remote_port_end, hosts_json,
+				id, owner_id, name, node_id, type, transport, local_addr, remote_port, remote_port_end, hosts_json,
 				enabled, bandwidth_kb, quota_mb, used_bytes, usage_month, quota_paused,
 				quota_reason, managed_by_config, created_at, updated_at
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			t.ID, t.OwnerID, t.Name, t.NodeID, t.Type, t.Local, t.RemotePort, t.RemotePortEnd, string(hostsRaw),
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			t.ID, t.OwnerID, t.Name, t.NodeID, t.Type, t.EffectiveTransport(), t.Local, t.RemotePort, t.RemotePortEnd, string(hostsRaw),
 			t.Enabled, t.BandwidthKB, t.QuotaMB, t.UsedBytes, t.UsageMonth, t.QuotaPaused,
 			t.QuotaReason, t.ManagedByConfig, utcOrNow(t.CreatedAt), utcOrNow(t.UpdatedAt),
 		); err != nil {
@@ -505,7 +509,7 @@ func loadStateFromMySQL(ctx context.Context, db *sql.DB, key []byte) (State, err
 
 	// Tunnels
 	rows, err = db.QueryContext(ctx, `
-		SELECT id, owner_id, name, node_id, type, local_addr, remote_port, remote_port_end, hosts_json,
+		SELECT id, owner_id, name, node_id, type, transport, local_addr, remote_port, remote_port_end, hosts_json,
 			enabled, bandwidth_kb, quota_mb, used_bytes, usage_month, quota_paused,
 			quota_reason, managed_by_config, created_at, updated_at
 		FROM nfr_tunnels ORDER BY created_at ASC, id ASC`)
@@ -516,7 +520,7 @@ func loadStateFromMySQL(ctx context.Context, db *sql.DB, key []byte) (State, err
 		var t Tunnel
 		var hostsJSON sql.NullString
 		if err := rows.Scan(
-			&t.ID, &t.OwnerID, &t.Name, &t.NodeID, &t.Type, &t.Local, &t.RemotePort, &t.RemotePortEnd, &hostsJSON,
+			&t.ID, &t.OwnerID, &t.Name, &t.NodeID, &t.Type, &t.Transport, &t.Local, &t.RemotePort, &t.RemotePortEnd, &hostsJSON,
 			&t.Enabled, &t.BandwidthKB, &t.QuotaMB, &t.UsedBytes, &t.UsageMonth, &t.QuotaPaused,
 			&t.QuotaReason, &t.ManagedByConfig, &t.CreatedAt, &t.UpdatedAt,
 		); err != nil {

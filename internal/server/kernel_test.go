@@ -523,8 +523,8 @@ func TestKernelPortRangeTCPAndUDPAndConflictSuggest(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateStandaloneTunnel range: %v", err)
 	}
-	if tun.RemotePort != pubAlloc.Port || tun.RemotePortEnd != pubAlloc.PortEnd {
-		t.Fatalf("unexpected tunnel range: %+v", tun)
+	if tun.RemotePort != pubAlloc.Port || tun.RemotePortEnd != pubAlloc.PortEnd || tun.Transport != "tcp" {
+		t.Fatalf("unexpected tunnel range or default transport: %+v", tun)
 	}
 
 	// Connect agent and verify 1:1 offset mapping across all 3 ports!
@@ -643,6 +643,7 @@ func TestKernelPortRangeTCPAndUDPAndConflictSuggest(t *testing.T) {
 	udpTun, err := s.CreateStandaloneTunnel(api.TunnelRequest{
 		Name:          "udp-100",
 		Type:          store.TunnelUDP,
+		Transport:     "quic",
 		Local:         fmt.Sprintf("127.0.0.1:%d", udp100.Port),
 		RemotePort:    udp100.Port,
 		RemotePortEnd: udp100.PortEnd,
@@ -652,7 +653,7 @@ func TestKernelPortRangeTCPAndUDPAndConflictSuggest(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateStandaloneTunnel 100-port UDP failed: %v", err)
 	}
-	if udpTun.RemotePortEnd-udpTun.RemotePort+1 != 100 {
+	if udpTun.RemotePortEnd-udpTun.RemotePort+1 != 100 || udpTun.Transport != "quic" {
 		t.Fatalf("unexpected 100-port udp tunnel: %+v", udpTun)
 	}
 }

@@ -36,8 +36,9 @@ type Options struct {
 	// CA verifies the server with the system trust store instead of pinning
 	// its certificate fingerprint (used when the server runs ACME).
 	CA bool
-	// Transport selects "auto" (default: try QUIC then fall back to TCP),
-	// "quic" (require QUIC), or "tcp" (force TLS+TCP yamux).
+	// Transport selects "tcp" (default: TLS 1.3 + TCP yamux),
+	// "quic" (QUIC over UDP + native RFC 9221 UDP datagrams),
+	// or "auto" (try QUIC then fall back to TCP).
 	Transport string
 	Logger    *slog.Logger
 }
@@ -368,7 +369,7 @@ func (a *Agent) dialMux(ctx context.Context, addr string, tlsCfg *tls.Config) (t
 		mode = strings.ToLower(strings.TrimSpace(os.Getenv("NFR_TRANSPORT")))
 	}
 	if mode == "" {
-		mode = "auto"
+		mode = "tcp"
 	}
 
 	dialQUICOnce := func(dctx context.Context) (transport.MuxSession, error) {

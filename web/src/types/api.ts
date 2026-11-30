@@ -115,6 +115,7 @@ export interface TunnelRequest {
   name: string
   node_id: string
   type: string
+  transport?: 'tcp' | 'quic' | string
   local: string
   remote_port: number
   remote_port_end?: number

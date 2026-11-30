@@ -95,6 +95,7 @@ type TunnelRequest struct {
 	Name            string   `json:"name"`
 	NodeID          string   `json:"node_id"`
 	Type            string   `json:"type"`
+	Transport       string   `json:"transport,omitempty"` // "tcp" (default) | "quic"
 	Local           string   `json:"local"`
 	RemotePort      int      `json:"remote_port"`
 	RemotePortEnd   int      `json:"remote_port_end,omitempty"`

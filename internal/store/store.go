@@ -69,6 +69,15 @@ func TunnelNetwork(typ string) string {
 	return "tcp"
 }
 
+// EffectiveTransport returns the tunnel's configured control transport
+// ("tcp" by default, or "quic" when explicitly selected by the user).
+func (t Tunnel) EffectiveTransport() string {
+	if strings.EqualFold(strings.TrimSpace(t.Transport), "quic") {
+		return "quic"
+	}
+	return "tcp"
+}
+
 // State is the whole persisted document.
 type State struct {
 	SchemaVersion int       `json:"schema_version"`
@@ -130,6 +139,7 @@ type Tunnel struct {
 	Name            string    `json:"name"`
 	NodeID          string    `json:"node_id"`
 	Type            string    `json:"type"`
+	Transport       string    `json:"transport,omitempty"` // "tcp" (default) | "quic"
 	Local           string    `json:"local"`
 	RemotePort      int       `json:"remote_port"`
 	RemotePortEnd   int       `json:"remote_port_end,omitempty"`

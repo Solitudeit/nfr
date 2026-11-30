@@ -146,7 +146,7 @@ async function handleProbe() {
           <span class="row-k">协议类型</span>
           <span class="row-v nfr-mono">
             {{ liveTunnel.type.toUpperCase() }}
-            <template v-if="liveTunnel.online && liveTunnel.transport">
+            <template v-if="liveTunnel.transport">
               · {{ liveTunnel.transport === 'quic' ? 'QUIC (UDP)' : 'TLS/TCP' }}
             </template>
           </span>

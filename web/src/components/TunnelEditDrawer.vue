@@ -47,12 +47,12 @@ const conflictState = ref<{
 const form = reactive({
   name: '',
   type: 'tcp',
+  transport: 'tcp' as 'tcp' | 'quic',
   local_host: '127.0.0.1',
   local_port: 8080 as number | null,
   local_range: '',
   remote_port: 0 as number | null,
   remote_range: '',
-  range_count: 10,
   hosts: '',
   bandwidth_kb: 0,
   quota_mb: 0,
@@ -99,6 +99,7 @@ watch(
     if (!id || !t) return
     form.name = t.name
     form.type = t.type
+    form.transport = t.transport === 'quic' ? 'quic' : 'tcp'
     const parsed = splitLocalAddr(t.local)
     form.local_host = parsed.host
     form.local_port = parsed.port
@@ -112,13 +113,11 @@ watch(
       const span = (t.remote_port_end as number) - t.remote_port
       form.remote_range = `${t.remote_port}-${t.remote_port_end}`
       form.local_range = `${parsed.port}-${parsed.port + span}`
-      form.range_count = span + 1
       localRangeTouched.value = parsed.port !== t.remote_port
     } else {
       portMode.value = 'single'
       form.remote_range = ''
       form.local_range = ''
-      form.range_count = 10
       localRangeTouched.value = false
     }
     clearLease()
@@ -199,9 +198,9 @@ async function handleAllocate() {
       network: form.type === 'udp' ? 'udp' : 'tcp',
     }
     if (portMode.value === 'range') {
-      const cnt = Math.min(MAX_PORT_RANGE_SPAN, Math.max(2, Math.floor(form.range_count || 10)))
-      form.range_count = cnt
-      body.count = cnt
+      const rr = parsePortRangeText(form.remote_range)
+      const cnt = !rr.error ? rr.count : 10
+      body.count = Math.min(MAX_PORT_RANGE_SPAN, Math.max(2, cnt))
     }
     const res = await apiRequest<AllocateResponse>('/ports/allocate', {
       method: 'POST',
@@ -310,6 +309,7 @@ async function handleSave() {
           name: form.name.trim(),
           node_id: props.tunnel.node_id || '',
           type: form.type,
+          transport: form.transport,
           local: joinLocalAddr(form.local_host, localPort),
           remote_port: remotePort,
           remote_port_end: remotePortEnd,
@@ -365,26 +365,15 @@ async function handleSave() {
 
         <template v-if="form.type !== 'http' && portMode === 'range'">
           <NFormItem label="远程端口范围 *">
-            <div class="range-col">
+            <div class="port-row">
               <NInput
                 v-model:value="form.remote_range"
-                placeholder="如 2333-2360"
-                class="nfr-mono"
+                placeholder="如 2333-2360（上限 100 端口）"
+                class="port-input nfr-mono"
               />
-              <div class="port-row">
-                <NInputNumber
-                  v-model:value="form.range_count"
-                  :min="2"
-                  :max="MAX_PORT_RANGE_SPAN"
-                  :show-button="false"
-                  class="count-input"
-                >
-                  <template #suffix>个</template>
-                </NInputNumber>
-                <NButton secondary :loading="allocating" @click="handleAllocate">
-                  获取空闲端口段
-                </NButton>
-              </div>
+              <NButton secondary :loading="allocating" @click="handleAllocate">
+                获取空闲端口段
+              </NButton>
             </div>
           </NFormItem>
 
@@ -473,6 +462,13 @@ async function handleSave() {
             />
           </NFormItem>
         </div>
+
+        <NFormItem label="传输协议">
+          <NRadioGroup v-model:value="form.transport" size="small" class="mode-group">
+            <NRadioButton value="tcp">TCP（默认）</NRadioButton>
+            <NRadioButton value="quic">QUIC</NRadioButton>
+          </NRadioGroup>
+        </NFormItem>
 
         <NFormItem label="启用隧道">
           <NSwitch v-model:value="form.enabled" />
