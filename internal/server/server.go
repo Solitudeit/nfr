@@ -336,6 +336,8 @@ func (s *Server) loop(ctx context.Context) {
 	defer s.wg.Done()
 	sec := time.NewTicker(time.Second)
 	defer sec.Stop()
+	quotaFast := time.NewTicker(2 * time.Second)
+	defer quotaFast.Stop()
 	slow := time.NewTicker(30 * time.Second)
 	defer slow.Stop()
 	for {
@@ -344,6 +346,8 @@ func (s *Server) loop(ctx context.Context) {
 			return
 		case <-sec.C:
 			s.met.Sample()
+		case <-quotaFast.C:
+			s.checkQuotaFast()
 		case <-slow.C:
 			now := time.Now().UTC()
 			_, _ = s.st.UpdateIf(func(st *store.State) (bool, error) {
@@ -397,6 +401,7 @@ func (s *Server) shutdown() error {
 	}
 	s.closeAllHTTPProxies()
 	s.closeUDPSessions()
+	s.closeAllLimits()
 	s.closeAllActiveConns()
 	if consoleSrv != nil {
 		_ = consoleSrv.Close()

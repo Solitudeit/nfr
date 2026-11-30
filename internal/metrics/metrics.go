@@ -68,7 +68,7 @@ type hist struct {
 
 // Registry owns every counter.
 type Registry struct {
-	mu         sync.Mutex
+	mu         sync.RWMutex
 	m          map[string]*Counter
 	hist       map[string]*hist
 	droppedIn  int64
@@ -89,11 +89,18 @@ func New() *Registry {
 }
 
 // For returns the counter for a tunnel, creating it on first use.
+// Uses an RLock fast path so high-concurrency TCP/HTTP/UDP arrivals never
+// contend on an exclusive mutex.
 func (r *Registry) For(tunnelID string) *Counter {
+	r.mu.RLock()
+	c, ok := r.m[tunnelID]
+	r.mu.RUnlock()
+	if ok {
+		return c
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	c, ok := r.m[tunnelID]
-	if !ok {
+	if c, ok = r.m[tunnelID]; !ok {
 		c = &Counter{}
 		r.m[tunnelID] = c
 		r.hist[tunnelID] = &hist{}
@@ -174,8 +181,8 @@ func (r *Registry) Sample() {
 // LiveSnapshot renders every known tunnel's counters and current rates without
 // copying the rolling history ring buffers.
 func (r *Registry) LiveSnapshot() []Snapshot {
-	r.mu.Lock()
-	defer r.mu.Unlock()
+	r.mu.RLock()
+	defer r.mu.RUnlock()
 	out := make([]Snapshot, 0, len(r.m))
 	for id, c := range r.m {
 		h := r.hist[id]
@@ -199,8 +206,8 @@ func (r *Registry) LiveSnapshot() []Snapshot {
 
 // Snapshot renders every known tunnel.
 func (r *Registry) Snapshot() []Snapshot {
-	r.mu.Lock()
-	defer r.mu.Unlock()
+	r.mu.RLock()
+	defer r.mu.RUnlock()
 	out := make([]Snapshot, 0, len(r.m))
 	for id, c := range r.m {
 		h := r.hist[id]
@@ -227,8 +234,8 @@ func (r *Registry) Snapshot() []Snapshot {
 
 // Totals aggregates the whole instance.
 func (r *Registry) Totals() Snapshot {
-	r.mu.Lock()
-	defer r.mu.Unlock()
+	r.mu.RLock()
+	defer r.mu.RUnlock()
 	in, out := r.droppedIn, r.droppedOut
 	for _, c := range r.m {
 		in += c.In.Load()
@@ -241,8 +248,8 @@ func (r *Registry) Totals() Snapshot {
 // in chronological order. During cold start (<60s), only actually sampled
 // points are returned without synthetic leading zero padding.
 func (r *Registry) RecentRates() []RatePoint {
-	r.mu.Lock()
-	defer r.mu.Unlock()
+	r.mu.RLock()
+	defer r.mu.RUnlock()
 	if r.rateCount == 0 {
 		return []RatePoint{}
 	}
@@ -261,8 +268,8 @@ func (r *Registry) RecentRates() []RatePoint {
 // across the given set of tunnel IDs, sharing the exact timestamps of
 // RecentRates so each user's live chart is isolated from all other users.
 func (r *Registry) RecentRatesFor(tunnelIDs map[string]struct{}) []RatePoint {
-	r.mu.Lock()
-	defer r.mu.Unlock()
+	r.mu.RLock()
+	defer r.mu.RUnlock()
 	if r.rateCount == 0 {
 		return []RatePoint{}
 	}

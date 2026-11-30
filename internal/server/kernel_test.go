@@ -257,3 +257,72 @@ func TestKernelActiveTCPConnTeardownOnDisableAndLiveRTT(t *testing.T) {
 		t.Fatal("expected active TCP connection to be closed immediately after disabling tunnel")
 	}
 }
+
+func TestKernelInterruptibleLimiterAndFastQuotaWatchdog(t *testing.T) {
+	// 1. Interruptible token bucket unblocks immediately when closed.
+	lim := newTunnelLimit(1) // 1 KB/s
+	lim.up.take(1024)        // drain initial 1s burst
+	done := make(chan time.Duration, 1)
+	go func() {
+		start := time.Now()
+		lim.up.take(4096) // would sleep ~4s without cancelation
+		done <- time.Since(start)
+	}()
+	time.Sleep(25 * time.Millisecond)
+	lim.close()
+	elapsed := <-done
+	if elapsed > 400*time.Millisecond {
+		t.Fatalf("closed token bucket took %v to unblock, want immediate cancel", elapsed)
+	}
+
+	// 2. Pre-resolved lock-free limiter in routeTable + fast in-memory quota watchdog.
+	s, _ := newTestServer(t, nil)
+	now := time.Now().UTC()
+	if err := s.st.Update(func(st *store.State) error {
+		st.Tunnels = []store.Tunnel{
+			{
+				ID:          "t-quota",
+				Name:        "metered-fast",
+				NodeID:      "n1",
+				Type:        store.TunnelTCP,
+				Local:       "127.0.0.1:8080",
+				RemotePort:  23099,
+				Enabled:     true,
+				BandwidthKB: 128,
+				QuotaMB:     1,
+				UsageMonth:  now.Format("2006-01"),
+				CreatedAt:   now,
+				UpdatedAt:   now,
+			},
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("seed tunnel: %v", err)
+	}
+	s.reconcile()
+	defer s.shutdown()
+
+	rt := s.routes.Load()
+	if rt == nil || rt.limitsByTunnel["t-quota"] == nil || rt.limitsByTunnel["t-quota"].rateKB != 128 {
+		t.Fatalf("expected pre-resolved 128 KB/s limiter in atomic routeTable, got %+v", rt)
+	}
+
+	// Under quota: checkQuotaFast must leave tunnel enabled.
+	s.met.AddBytes("t-quota", 256<<10, 256<<10) // 512 KiB < 1 MiB
+	s.checkQuotaFast()
+	if tun, ok, _ := s.tunnelByPort(23099); !ok || !tun.Enabled {
+		t.Fatalf("under-quota tunnel was unexpectedly paused: %+v", tun)
+	}
+
+	// Cross 1 MiB quota in memory: checkQuotaFast must immediately pause and remove from routeTable.
+	s.met.AddBytes("t-quota", 512<<10, 512<<10) // total 1.5 MiB > 1 MiB
+	s.checkQuotaFast()
+	if _, ok, _ := s.tunnelByPort(23099); ok {
+		t.Fatal("over-quota tunnel should be immediately removed from atomic routeTable by checkQuotaFast")
+	}
+	snap := s.st.Snapshot()
+	tun, ok := snap.TunnelByID("t-quota")
+	if !ok || tun.Enabled || !tun.QuotaPaused {
+		t.Fatalf("expected QuotaPaused=true Enabled=false after checkQuotaFast, got %+v", tun)
+	}
+}

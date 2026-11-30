@@ -30,14 +30,21 @@ import (
 	"github.com/solitudeit/nfr/internal/proto"
 )
 
-const copyBufSize = 64 * 1024
+const (
+	copyBufSize   = 64 * 1024
+	udpSockBufCap = 4 << 20 // 4 MiB best-effort UDP socket buffer for high-PPS bursts
+)
 
-var copyBufPool = sync.Pool{
-	New: func() any {
-		b := make([]byte, copyBufSize)
-		return &b
-	},
-}
+var (
+	copyBufPool = sync.Pool{
+		New: func() any {
+			b := make([]byte, copyBufSize)
+			return &b
+		},
+	}
+	// Shared LRU TLS 1.3 session cache enables 1-RTT session resumption on reconnect.
+	tlsClientSessions = tls.NewLRUClientSessionCache(64)
+)
 
 // CopyBuffer copies from src to dst using a pooled 64 KiB buffer to minimize
 // per-connection heap allocations and GC pressure under high concurrency.
@@ -58,6 +65,16 @@ func TuneTCPConn(c net.Conn) {
 		_ = tc.SetKeepAlive(true)
 		_ = tc.SetKeepAlivePeriod(30 * time.Second)
 	}
+}
+
+// TuneUDPConn raises kernel read/write socket buffers (best-effort up to 4 MiB)
+// so bursty UDP workloads (WireGuard, game traffic, DNS floods) avoid OS drops.
+func TuneUDPConn(c *net.UDPConn) {
+	if c == nil {
+		return
+	}
+	_ = c.SetReadBuffer(udpSockBufCap)
+	_ = c.SetWriteBuffer(udpSockBufCap)
 }
 
 // YamuxConfig returns tuned multiplexing parameters shared by nfrs and nfrc.
@@ -243,6 +260,7 @@ func clientConfig(serverName, pin, alpn string) *tls.Config {
 		NextProtos:         []string{alpn},
 		InsecureSkipVerify: true,
 		ServerName:         serverName,
+		ClientSessionCache: tlsClientSessions,
 		VerifyPeerCertificate: func(rawCerts [][]byte, _ [][]*x509.Certificate) error {
 			if len(rawCerts) == 0 {
 				return errors.New("server presented no certificate")
@@ -284,9 +302,10 @@ func FormatPin(hexPin string) string {
 // pinning a fingerprint would break on every renewal.
 func PublicClientConfig(serverName string) *tls.Config {
 	return &tls.Config{
-		MinVersion: tls.VersionTLS13,
-		NextProtos: []string{proto.ALPN},
-		ServerName: serverName,
+		MinVersion:         tls.VersionTLS13,
+		NextProtos:         []string{proto.ALPN},
+		ServerName:         serverName,
+		ClientSessionCache: tlsClientSessions,
 	}
 }
 

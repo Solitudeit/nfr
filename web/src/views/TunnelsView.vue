@@ -88,6 +88,13 @@ function statusMeta(t: Tunnel): { label: string; cls: 'online' | 'offline' | 'di
   return { label: '离线', cls: 'offline' }
 }
 
+function latencyCls(ms?: number): string {
+  if (!ms || ms <= 0) return ''
+  if (ms < 60) return 'good'
+  if (ms < 180) return 'mid'
+  return 'high'
+}
+
 function remoteEndpointDisplay(t: Tunnel): string {
   if (t.remote_port > 0) return String(t.remote_port)
   if (t.hosts && t.hosts.length > 0) return t.hosts[0]
@@ -269,9 +276,19 @@ function handleTunnelSaved(updated?: Tunnel) {
       <article v-for="t in filteredTunnels" :key="t.id" class="nfr-card tunnel-card">
         <div class="card-head">
           <h3 class="card-name" :title="t.name">{{ t.name }}</h3>
-          <span class="status-pill" :class="statusMeta(t).cls">
-            {{ statusMeta(t).label }}
-          </span>
+          <div class="card-badges">
+            <span
+              v-if="t.online && t.latency_ms && t.latency_ms > 0"
+              class="latency-pill nfr-mono"
+              :class="latencyCls(t.latency_ms)"
+              title="控制面实时往返延迟"
+            >
+              {{ t.latency_ms }}ms
+            </span>
+            <span class="status-pill" :class="statusMeta(t).cls">
+              {{ statusMeta(t).label }}
+            </span>
+          </div>
         </div>
 
         <div class="card-kv">
@@ -416,6 +433,36 @@ function handleTunnelSaved(updated?: Tunnel) {
 .status-pill.disabled {
   background: var(--nfr-disabled-bg);
   color: var(--nfr-disabled-text);
+}
+
+.card-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.latency-pill {
+  font-size: 11px;
+  font-weight: 500;
+  padding: 2px 7px;
+  border-radius: 6px;
+  line-height: 1.35;
+}
+
+.latency-pill.good {
+  background: var(--nfr-online-bg);
+  color: var(--nfr-online-text);
+}
+
+.latency-pill.mid {
+  background: var(--nfr-warn-bg);
+  color: var(--nfr-warn-text);
+}
+
+.latency-pill.high {
+  background: var(--nfr-offline-bg);
+  color: var(--nfr-offline-text);
 }
 
 .card-kv {

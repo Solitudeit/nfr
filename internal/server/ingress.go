@@ -19,12 +19,15 @@ import (
 	"github.com/solitudeit/nfr/internal/transport"
 )
 
-// routeTable is an immutable snapshot of active tunnels indexed for O(1)
-// lock-free lookups on the TCP, UDP, and HTTP ingress hot paths.
+// routeTable is an immutable snapshot of active tunnels and pre-resolved
+// bandwidth limiters indexed for O(1) lock-free lookups on the TCP, UDP,
+// and HTTP ingress hot paths.
 type routeTable struct {
-	tcpByPort  map[int]store.Tunnel
-	udpByPort  map[int]store.Tunnel
-	httpByHost map[string]store.Tunnel
+	tcpByPort      map[int]store.Tunnel
+	udpByPort      map[int]store.Tunnel
+	httpByHost     map[string]store.Tunnel
+	activeIDs      map[string]bool
+	limitsByTunnel map[string]*tunnelLimit
 }
 
 // reconcile opens and closes public listeners to match the registry. TCP and
@@ -37,15 +40,17 @@ func (s *Server) reconcile() {
 			disabledUsers[u.ID] = true
 		}
 	}
-	s.pruneLimits(st.Tunnels)
+	limitsByTunnel := s.syncLimitsForState(&st, disabledUsers)
 	s.pruneHTTPProxies(&st, disabledUsers)
 	desired := make(map[int]store.Tunnel, len(st.Tunnels))
 	udpDesired := make(map[int]store.Tunnel)
 	activeIDs := make(map[string]bool, len(st.Tunnels))
 	rt := &routeTable{
-		tcpByPort:  make(map[int]store.Tunnel, len(st.Tunnels)),
-		udpByPort:  make(map[int]store.Tunnel),
-		httpByHost: make(map[string]store.Tunnel),
+		tcpByPort:      make(map[int]store.Tunnel, len(st.Tunnels)),
+		udpByPort:      make(map[int]store.Tunnel),
+		httpByHost:     make(map[string]store.Tunnel),
+		activeIDs:      activeIDs,
+		limitsByTunnel: limitsByTunnel,
 	}
 	for _, t := range st.Tunnels {
 		if !t.Enabled || disabledUsers[t.OwnerID] {
@@ -144,6 +149,7 @@ func (s *Server) reconcile() {
 			s.lg.Warn("cannot open public udp port", "port", port, "err", err)
 			continue
 		}
+		transport.TuneUDPConn(conn)
 		s.mu.Lock()
 		s.udpListeners[port] = conn
 		s.mu.Unlock()

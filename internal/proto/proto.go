@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"sync"
 )
 
 // Version is bumped whenever the frame set changes incompatibly.
@@ -113,7 +114,15 @@ type StreamHeader struct {
 	Remote string `json:"remote,omitempty"`
 }
 
-// WriteFrame writes one length prefixed frame.
+var frameWriteBufPool = sync.Pool{
+	New: func() any {
+		b := make([]byte, 0, 4096)
+		return &b
+	},
+}
+
+// WriteFrame writes one length prefixed frame in a single coalesced Write so
+// yamux and TLS emit one record instead of two per control frame.
 func WriteFrame(w io.Writer, f *Frame) error {
 	body, err := json.Marshal(f)
 	if err != nil {
@@ -122,12 +131,20 @@ func WriteFrame(w io.Writer, f *Frame) error {
 	if len(body) > MaxFrameSize {
 		return fmt.Errorf("frame too large: %d", len(body))
 	}
-	var hdr [4]byte
-	binary.BigEndian.PutUint32(hdr[:], uint32(len(body)))
-	if _, err := w.Write(hdr[:]); err != nil {
+	total := 4 + len(body)
+	if total <= 4096 {
+		bp := frameWriteBufPool.Get().(*[]byte)
+		pkt := (*bp)[:total]
+		binary.BigEndian.PutUint32(pkt[:4], uint32(len(body)))
+		copy(pkt[4:], body)
+		_, err = w.Write(pkt)
+		frameWriteBufPool.Put(bp)
 		return err
 	}
-	_, err = w.Write(body)
+	pkt := make([]byte, total)
+	binary.BigEndian.PutUint32(pkt[:4], uint32(len(body)))
+	copy(pkt[4:], body)
+	_, err = w.Write(pkt)
 	return err
 }
 
@@ -152,7 +169,8 @@ func ReadFrame(r io.Reader) (*Frame, error) {
 	return &f, nil
 }
 
-// WriteStreamHeader writes the 2 byte length prefixed tunnel header.
+// WriteStreamHeader writes the 2 byte length prefixed tunnel header in a single
+// coalesced Write, eliminating an extra yamux/TLS frame on every new stream.
 func WriteStreamHeader(w io.Writer, h *StreamHeader) error {
 	body, err := json.Marshal(h)
 	if err != nil {
@@ -161,25 +179,36 @@ func WriteStreamHeader(w io.Writer, h *StreamHeader) error {
 	if len(body) > 0xffff {
 		return errors.New("stream header too large")
 	}
-	var hdr [2]byte
-	binary.BigEndian.PutUint16(hdr[:], uint16(len(body)))
-	if _, err := w.Write(hdr[:]); err != nil {
+	total := 2 + len(body)
+	if total <= 256 {
+		var stack [256]byte
+		binary.BigEndian.PutUint16(stack[:2], uint16(len(body)))
+		copy(stack[2:], body)
+		_, err = w.Write(stack[:total])
 		return err
 	}
-	if _, err := w.Write(body); err != nil {
-		return err
-	}
-	return nil
+	pkt := make([]byte, total)
+	binary.BigEndian.PutUint16(pkt[:2], uint16(len(body)))
+	copy(pkt[2:], body)
+	_, err = w.Write(pkt)
+	return err
 }
 
-// ReadStreamHeader reads the 2 byte length prefixed tunnel header.
+// ReadStreamHeader reads the 2 byte length prefixed tunnel header using a stack
+// buffer fast path for normal headers (zero heap allocation per stream open).
 func ReadStreamHeader(r io.Reader) (*StreamHeader, error) {
 	var hdr [2]byte
 	if _, err := io.ReadFull(r, hdr[:]); err != nil {
 		return nil, err
 	}
-	n := binary.BigEndian.Uint16(hdr[:])
-	body := make([]byte, n)
+	n := int(binary.BigEndian.Uint16(hdr[:]))
+	var body []byte
+	var stack [512]byte
+	if n <= len(stack) {
+		body = stack[:n]
+	} else {
+		body = make([]byte, n)
+	}
 	if _, err := io.ReadFull(r, body); err != nil {
 		return nil, err
 	}

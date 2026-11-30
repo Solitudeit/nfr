@@ -108,3 +108,39 @@ func TestKickFrameRoundTrip(t *testing.T) {
 		t.Fatalf("kick round trip mismatch: %+v", out)
 	}
 }
+
+type countingWriteBuf struct {
+	bytes.Buffer
+	writes int
+}
+
+func (c *countingWriteBuf) Write(p []byte) (int, error) {
+	c.writes++
+	return c.Buffer.Write(p)
+}
+
+func TestCoalescedSingleWriteFraming(t *testing.T) {
+	cw := &countingWriteBuf{}
+	if err := WriteFrame(cw, &Frame{Type: TypePing, TS: 1700000000000}); err != nil {
+		t.Fatalf("WriteFrame: %v", err)
+	}
+	if cw.writes != 1 {
+		t.Fatalf("WriteFrame issued %d Write calls, want 1 coalesced write", cw.writes)
+	}
+	f, err := ReadFrame(&cw.Buffer)
+	if err != nil || f.Type != TypePing || f.TS != 1700000000000 {
+		t.Fatalf("ReadFrame after coalesced write = (%+v, %v)", f, err)
+	}
+
+	cw2 := &countingWriteBuf{}
+	if err := WriteStreamHeader(cw2, &StreamHeader{Tunnel: "tun123", Remote: "198.51.100.7:54321"}); err != nil {
+		t.Fatalf("WriteStreamHeader: %v", err)
+	}
+	if cw2.writes != 1 {
+		t.Fatalf("WriteStreamHeader issued %d Write calls, want 1 coalesced write", cw2.writes)
+	}
+	h, err := ReadStreamHeader(&cw2.Buffer)
+	if err != nil || h.Tunnel != "tun123" || h.Remote != "198.51.100.7:54321" {
+		t.Fatalf("ReadStreamHeader after coalesced write = (%+v, %v)", h, err)
+	}
+}

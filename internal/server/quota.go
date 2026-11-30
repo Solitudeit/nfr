@@ -83,6 +83,83 @@ func (s *Server) unflushedTrafficForOwner(st *store.State, ownerID string) (in, 
 	return in, out
 }
 
+// checkQuotaFast performs a lightweight in-memory quota check (zero disk/DB
+// writes while under quota). Whenever any enabled tunnel or user crosses its
+// monthly byte cap in memory, it immediately calls flushQuotas() so traffic
+// stops within <= 2 seconds instead of waiting for the 30-second slow ticker.
+func (s *Server) checkQuotaFast() {
+	if s.met == nil || s.st == nil {
+		return
+	}
+	snaps := s.met.LiveSnapshot()
+	if len(snaps) == 0 {
+		return
+	}
+	s.mu.Lock()
+	unflushed := make(map[string]int64, len(snaps))
+	for _, sn := range snaps {
+		base := s.flushed[sn.TunnelID]
+		dIn := sn.In - base.in
+		dOut := sn.Out - base.out
+		if dIn < 0 {
+			dIn = 0
+		}
+		if dOut < 0 {
+			dOut = 0
+		}
+		if delta := dIn + dOut; delta > 0 {
+			unflushed[sn.TunnelID] = delta
+		}
+	}
+	s.mu.Unlock()
+	if len(unflushed) == 0 {
+		return
+	}
+
+	month := time.Now().UTC().Format("2006-01")
+	exceeded := false
+	_ = s.st.View(func(st *store.State) error {
+		userUnflushed := make(map[string]int64)
+		for tid, delta := range unflushed {
+			t, ok := st.TunnelByID(tid)
+			if !ok || !t.Enabled {
+				continue
+			}
+			if t.OwnerID != "" {
+				userUnflushed[t.OwnerID] += delta
+			}
+			if t.QuotaMB > 0 {
+				used := t.UsedBytes
+				if t.UsageMonth != month {
+					used = 0
+				}
+				if used+delta > t.QuotaMB<<20 {
+					exceeded = true
+					return nil
+				}
+			}
+		}
+		for uid, delta := range userUnflushed {
+			u, ok := st.UserByID(uid)
+			if !ok || u.Role == store.RoleAdmin || u.MonthlyQuotaMB <= 0 {
+				continue
+			}
+			used := u.UsedBytes
+			if u.UsageMonth != month {
+				used = 0
+			}
+			if used+delta > u.MonthlyQuotaMB<<20 {
+				exceeded = true
+				return nil
+			}
+		}
+		return nil
+	})
+	if exceeded {
+		s.flushQuotas()
+	}
+}
+
 // flushQuotas persists traffic deltas into both tunnel and user usage counters
 // (including per-user cumulative inbound/outbound totals), pausing tunnels when
 // either their own quota or their owner's monthly quota is exceeded, and

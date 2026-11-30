@@ -38,6 +38,14 @@ const statusInfo = computed(() => {
   return { label: '离线', cls: 'offline' }
 })
 
+const latencyTone = computed(() => {
+  const ms = liveTunnel.value?.latency_ms || 0
+  if (ms <= 0) return ''
+  if (ms < 60) return 'good'
+  if (ms < 180) return 'mid'
+  return 'high'
+})
+
 const publicAddr = computed(() => (liveTunnel.value ? tunnelPublicAddress(liveTunnel.value) : ''))
 const httpHref = computed(() => (liveTunnel.value ? tunnelHttpHref(liveTunnel.value) : null))
 const probeRes = computed(() => (liveTunnel.value ? dashStore.probeResults[liveTunnel.value.id] : undefined))
@@ -151,6 +159,10 @@ async function handleProbe() {
           <span class="row-v nfr-mono">
             ↓ {{ formatRate(liveTunnel.in_rate) }} · ↑ {{ formatRate(liveTunnel.out_rate) }}
           </span>
+        </div>
+        <div v-if="liveTunnel.online && liveTunnel.latency_ms && liveTunnel.latency_ms > 0" class="detail-row">
+          <span class="row-k">节点延迟</span>
+          <span class="latency-pill nfr-mono" :class="latencyTone">{{ liveTunnel.latency_ms }} ms</span>
         </div>
         <div class="detail-row">
           <span class="row-k">累计流量</span>
@@ -281,5 +293,28 @@ async function handleProbe() {
   color: var(--nfr-id-text);
   font-size: 12.5px;
   font-weight: 500;
+}
+
+.latency-pill {
+  display: inline-block;
+  padding: 1px 8px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.latency-pill.good {
+  background: var(--nfr-online-bg);
+  color: var(--nfr-online-text);
+}
+
+.latency-pill.mid {
+  background: var(--nfr-warn-bg);
+  color: var(--nfr-warn-text);
+}
+
+.latency-pill.high {
+  background: var(--nfr-offline-bg);
+  color: var(--nfr-offline-text);
 }
 </style>

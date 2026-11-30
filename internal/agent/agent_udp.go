@@ -7,6 +7,8 @@ import (
 	"net"
 	"sync"
 	"time"
+
+	"github.com/solitudeit/nfr/internal/transport"
 )
 
 // The server sends one yamux stream per visitor address; every datagram the
@@ -40,14 +42,19 @@ func (a *Agent) serveUDPStream(st net.Conn, tunnelID, local string) {
 		a.lg.Warn("cannot reach local udp service", "tunnel", tunnelID, "local", local, "err", err)
 		return
 	}
+	transport.TuneUDPConn(conn)
 	defer conn.Close()
 
 	done := make(chan struct{})
 	var once sync.Once
 	stop := func() { once.Do(func() { close(done) }) }
 
+	var wg sync.WaitGroup
+	wg.Add(2)
+
 	// Server -> local service: framed visitor datagrams.
 	go func() {
+		defer wg.Done()
 		defer stop()
 		bp := agentUDPBufPool.Get().(*[]byte)
 		defer agentUDPBufPool.Put(bp)
@@ -72,6 +79,7 @@ func (a *Agent) serveUDPStream(st net.Conn, tunnelID, local string) {
 
 	// Local service -> server: local datagrams, framed in-place without extra allocs.
 	go func() {
+		defer wg.Done()
 		defer stop()
 		bp := agentUDPBufPool.Get().(*[]byte)
 		defer agentUDPBufPool.Put(bp)
@@ -98,6 +106,7 @@ func (a *Agent) serveUDPStream(st net.Conn, tunnelID, local string) {
 	_ = st.SetDeadline(time.Now())
 	conn.Close()
 	st.Close()
+	wg.Wait()
 }
 
 func isTimeout(err error) bool {
