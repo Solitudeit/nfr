@@ -443,7 +443,7 @@ async function handleLogout() {
   background: var(--nfr-canvas);
 }
 
-/* Frosted Glass Sticky Header with subtle micro-grain */
+/* Frosted Glass Sticky Header (low blur so scrolled text refracts visibly) */
 .app-header {
   position: sticky;
   top: 0;
@@ -451,9 +451,9 @@ async function handleLogout() {
   height: 56px;
   padding: 0 24px;
   background: var(--nfr-glass-bg) !important;
-  backdrop-filter: blur(var(--nfr-glass-blur)) saturate(var(--nfr-glass-sat))
+  backdrop-filter: blur(var(--nfr-glass-dock-blur)) saturate(var(--nfr-glass-sat))
     brightness(var(--nfr-liquid-brightness));
-  -webkit-backdrop-filter: blur(var(--nfr-glass-blur)) saturate(var(--nfr-glass-sat))
+  -webkit-backdrop-filter: blur(var(--nfr-glass-dock-blur)) saturate(var(--nfr-glass-sat))
     brightness(var(--nfr-liquid-brightness));
   border-bottom: 1px solid var(--nfr-glass-border) !important;
   box-shadow: inset 0 -1px 0 var(--nfr-glass-outer-stroke);
@@ -645,9 +645,9 @@ async function handleLogout() {
   padding: 5px;
   border-radius: 999px;
   background: var(--nfr-glass-bg-pill);
-  backdrop-filter: blur(var(--nfr-glass-blur)) saturate(var(--nfr-glass-sat))
+  backdrop-filter: blur(var(--nfr-glass-dock-blur)) saturate(var(--nfr-glass-sat))
     brightness(var(--nfr-liquid-brightness));
-  -webkit-backdrop-filter: blur(var(--nfr-glass-blur)) saturate(var(--nfr-glass-sat))
+  -webkit-backdrop-filter: blur(var(--nfr-glass-dock-blur)) saturate(var(--nfr-glass-sat))
     brightness(var(--nfr-liquid-brightness));
   border: 1px solid var(--nfr-glass-border);
   box-shadow:

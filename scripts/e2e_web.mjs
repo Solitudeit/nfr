@@ -574,8 +574,8 @@ async function main() {
       'avatar orb morphs into frosted glass menu with hero avatar, username, 用户资料 & 退出登录',
       Boolean(
         popBox &&
-          popBox.width >= 170 &&
-          popBox.width <= 220 &&
+          popBox.width >= 135 &&
+          popBox.width <= 170 &&
           heroAvatarCount === 1 &&
           popText.includes('admin') &&
           popText.includes('用户资料') &&

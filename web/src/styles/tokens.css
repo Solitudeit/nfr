@@ -20,31 +20,33 @@
   --nfr-frost-grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120' viewBox='0 0 120 120'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.88' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='120' height='120' filter='url(%23n)' opacity='0.5'/%3E%3C/svg%3E");
   --nfr-frost-grain-opacity: 0.036;
 
-  /* Authentic High-Transparency Frosted Glass — Light mode (standard) */
-  --nfr-glass-bg: rgba(255, 255, 255, 0.42);
-  --nfr-glass-bg-strong: rgba(255, 255, 255, 0.46);
-  --nfr-glass-bg-pill: rgba(255, 255, 255, 0.44);
-  --nfr-liquid-menu-bg: rgba(255, 255, 255, 0.44);
-  --nfr-liquid-brightness: 1.03;
-  --nfr-glass-blur: 26px;
-  --nfr-glass-sat: 165%;
-  --nfr-glass-rim-hi: rgba(255, 255, 255, 0.85);
-  --nfr-glass-rim-mid: rgba(255, 255, 255, 0.42);
-  --nfr-glass-rim-lo: rgba(24, 24, 27, 0.09);
-  --nfr-glass-shadow-mask: rgba(15, 23, 42, 0.035);
-  --nfr-glass-drop-shadow: drop-shadow(0 14px 28px rgba(15, 23, 42, 0.14))
-    drop-shadow(0 3px 8px rgba(15, 23, 42, 0.06));
-  --nfr-glass-border: rgba(255, 255, 255, 0.62);
-  --nfr-glass-outer-stroke: rgba(24, 24, 27, 0.08);
-  --nfr-glass-highlight: rgba(255, 255, 255, 0.88);
+  /* Authentic FlClash-calibrated Frosted Glass — Light mode (low blur so text refracts visibly!) */
+  --nfr-glass-bg: rgba(255, 255, 255, 0.28);
+  --nfr-glass-bg-strong: rgba(255, 255, 255, 0.56);
+  --nfr-glass-bg-pill: rgba(255, 255, 255, 0.26);
+  --nfr-liquid-menu-bg: rgba(255, 255, 255, 0.36);
+  --nfr-liquid-brightness: 1.04;
+  --nfr-glass-dock-blur: 7px;
+  --nfr-glass-menu-blur: 12px;
+  --nfr-glass-blur: 12px;
+  --nfr-glass-sat: 185%;
+  --nfr-glass-rim-hi: rgba(255, 255, 255, 0.92);
+  --nfr-glass-rim-mid: rgba(255, 255, 255, 0.48);
+  --nfr-glass-rim-lo: rgba(15, 23, 42, 0.12);
+  --nfr-glass-shadow-mask: rgba(15, 23, 42, 0.015);
+  --nfr-glass-drop-shadow: drop-shadow(0 12px 26px rgba(15, 23, 42, 0.14))
+    drop-shadow(0 2px 6px rgba(15, 23, 42, 0.06));
+  --nfr-glass-border: rgba(255, 255, 255, 0.72);
+  --nfr-glass-outer-stroke: rgba(15, 23, 42, 0.11);
+  --nfr-glass-highlight: rgba(255, 255, 255, 0.94);
   --nfr-glass-shadow:
-    0 14px 36px -10px rgba(15, 23, 42, 0.14),
-    0 3px 10px -3px rgba(15, 23, 42, 0.06);
+    0 14px 34px -10px rgba(15, 23, 42, 0.15),
+    0 3px 10px -3px rgba(15, 23, 42, 0.07);
   --nfr-glass-dock-shadow:
-    0 12px 30px -8px rgba(15, 23, 42, 0.15),
-    0 2px 8px -2px rgba(15, 23, 42, 0.06);
+    0 10px 28px -6px rgba(15, 23, 42, 0.16),
+    0 2px 8px -2px rgba(15, 23, 42, 0.08);
   --nfr-glass-scrim: rgba(15, 23, 42, 0.22);
-  --nfr-glass-pill-active: rgba(24, 24, 27, 0.085);
+  --nfr-glass-pill-active: rgba(15, 23, 42, 0.09);
 
   --nfr-online-bg: rgba(22, 163, 74, 0.12);
   --nfr-online-text: #15803d;
@@ -97,21 +99,21 @@ html.dark {
 
   --nfr-frost-grain-opacity: 0.048;
 
-  /* Authentic High-Transparency Frosted Glass — Dark mode (standard) */
-  --nfr-glass-bg: rgba(22, 26, 35, 0.42);
-  --nfr-glass-bg-strong: rgba(24, 28, 38, 0.46);
-  --nfr-glass-bg-pill: rgba(24, 28, 38, 0.44);
-  --nfr-liquid-menu-bg: rgba(24, 28, 38, 0.44);
-  --nfr-liquid-brightness: 1.08;
-  --nfr-glass-rim-hi: rgba(255, 255, 255, 0.28);
-  --nfr-glass-rim-mid: rgba(255, 255, 255, 0.14);
-  --nfr-glass-rim-lo: rgba(255, 255, 255, 0.06);
-  --nfr-glass-shadow-mask: rgba(0, 0, 0, 0.12);
+  /* Authentic FlClash-calibrated Frosted Glass — Dark mode (low blur so text refracts visibly!) */
+  --nfr-glass-bg: rgba(20, 24, 34, 0.3);
+  --nfr-glass-bg-strong: rgba(22, 26, 36, 0.56);
+  --nfr-glass-bg-pill: rgba(22, 26, 36, 0.28);
+  --nfr-liquid-menu-bg: rgba(24, 28, 39, 0.38);
+  --nfr-liquid-brightness: 1.12;
+  --nfr-glass-rim-hi: rgba(255, 255, 255, 0.32);
+  --nfr-glass-rim-mid: rgba(255, 255, 255, 0.16);
+  --nfr-glass-rim-lo: rgba(255, 255, 255, 0.07);
+  --nfr-glass-shadow-mask: rgba(0, 0, 0, 0.06);
   --nfr-glass-drop-shadow: drop-shadow(0 16px 34px rgba(0, 0, 0, 0.54))
     drop-shadow(0 4px 12px rgba(0, 0, 0, 0.3));
-  --nfr-glass-border: rgba(255, 255, 255, 0.14);
-  --nfr-glass-outer-stroke: rgba(255, 255, 255, 0.08);
-  --nfr-glass-highlight: rgba(255, 255, 255, 0.18);
+  --nfr-glass-border: rgba(255, 255, 255, 0.16);
+  --nfr-glass-outer-stroke: rgba(255, 255, 255, 0.09);
+  --nfr-glass-highlight: rgba(255, 255, 255, 0.22);
   --nfr-glass-shadow:
     0 18px 44px -10px rgba(0, 0, 0, 0.58),
     0 4px 14px -4px rgba(0, 0, 0, 0.34);
@@ -119,7 +121,7 @@ html.dark {
     0 16px 36px -8px rgba(0, 0, 0, 0.62),
     0 2px 10px -2px rgba(0, 0, 0, 0.38);
   --nfr-glass-scrim: rgba(4, 6, 12, 0.5);
-  --nfr-glass-pill-active: rgba(255, 255, 255, 0.12);
+  --nfr-glass-pill-active: rgba(255, 255, 255, 0.13);
 
   --nfr-online-bg: rgba(34, 197, 94, 0.15);
   --nfr-online-text: #4ade80;
@@ -146,25 +148,29 @@ html.dark.pure-black {
   --nfr-logo-bg: #121620;
 }
 
-/* Ultra Translucent Frosted Glass Mode */
+/* Ultra Translucent Frosted Glass Mode (FlClash ultra-clear lens feel) */
 html[data-glass='ultra'] {
-  --nfr-glass-bg: rgba(255, 255, 255, 0.28);
-  --nfr-glass-bg-strong: rgba(255, 255, 255, 0.32);
-  --nfr-glass-bg-pill: rgba(255, 255, 255, 0.3);
-  --nfr-liquid-menu-bg: rgba(255, 255, 255, 0.3);
-  --nfr-glass-blur: 32px;
-  --nfr-glass-sat: 185%;
-  --nfr-frost-grain-opacity: 0.045;
+  --nfr-glass-bg: rgba(255, 255, 255, 0.16);
+  --nfr-glass-bg-strong: rgba(255, 255, 255, 0.38);
+  --nfr-glass-bg-pill: rgba(255, 255, 255, 0.15);
+  --nfr-liquid-menu-bg: rgba(255, 255, 255, 0.24);
+  --nfr-glass-dock-blur: 4px;
+  --nfr-glass-menu-blur: 8px;
+  --nfr-glass-blur: 8px;
+  --nfr-glass-sat: 205%;
+  --nfr-frost-grain-opacity: 0.04;
 }
 
 html.dark[data-glass='ultra'] {
-  --nfr-glass-bg: rgba(18, 22, 31, 0.28);
-  --nfr-glass-bg-strong: rgba(20, 24, 34, 0.32);
-  --nfr-glass-bg-pill: rgba(20, 24, 34, 0.3);
-  --nfr-liquid-menu-bg: rgba(20, 24, 34, 0.3);
-  --nfr-glass-blur: 32px;
-  --nfr-glass-sat: 180%;
-  --nfr-frost-grain-opacity: 0.055;
+  --nfr-glass-bg: rgba(18, 22, 32, 0.18);
+  --nfr-glass-bg-strong: rgba(20, 24, 34, 0.4);
+  --nfr-glass-bg-pill: rgba(18, 22, 32, 0.16);
+  --nfr-liquid-menu-bg: rgba(20, 24, 35, 0.25);
+  --nfr-glass-dock-blur: 4px;
+  --nfr-glass-menu-blur: 8px;
+  --nfr-glass-blur: 8px;
+  --nfr-glass-sat: 205%;
+  --nfr-frost-grain-opacity: 0.05;
 }
 
 /* Disabled Glass Mode (Clean Solid Surfaces) */
@@ -173,6 +179,8 @@ html[data-glass='none'] {
   --nfr-glass-bg-strong: var(--nfr-surface);
   --nfr-glass-bg-pill: var(--nfr-surface);
   --nfr-liquid-menu-bg: var(--nfr-surface);
+  --nfr-glass-dock-blur: 0px;
+  --nfr-glass-menu-blur: 0px;
   --nfr-glass-blur: 0px;
   --nfr-glass-sat: 100%;
   --nfr-liquid-brightness: 1;

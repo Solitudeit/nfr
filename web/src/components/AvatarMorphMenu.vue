@@ -54,11 +54,11 @@ const updateStore = useUpdateStore()
 const OPEN_MIN_DURATION = 0.48
 const OPEN_MAX_DURATION = 0.82
 const DISMISS_DURATION = 0.56
-const CARD_WIDTH = 196
-const CARD_RADIUS = 20
+const CARD_WIDTH = 152
+const CARD_RADIUS = 18
 const ANCHOR_GAP = 8
 const STAGE_PAD = 64
-const DROPLET_BLEND = 28
+const DROPLET_BLEND = 26
 const DROPLET_SHARE = 0.25
 const PLATTER_IN_CONTROL = 0.41
 const CORNERS_DELAY = 0.07
@@ -68,12 +68,12 @@ const OPEN_BLUR_BUMP = 1.6
 const DROPLET_CONTENT_OUT = 0.11
 
 // Exact avatar target slot inside .morph-menu-card:
-// card padding (8px) + user-row padding-left (8px) = 16px from card left
-// card padding (8px) + user-row padding-top (6px) = 14px from card top
-// slot size = 34x34
-const HERO_SLOT_OFFSET_X = 16
-const HERO_SLOT_OFFSET_Y = 14
-const HERO_SLOT_SIZE = 34
+// card padding (6px) + user-row padding-left (6px) = 12px from card left
+// card padding (6px) + user-row padding-top (5px) = 11px from card top
+// slot size = 32x32
+const HERO_SLOT_OFFSET_X = 12
+const HERO_SLOT_OFFSET_Y = 11
+const HERO_SLOT_SIZE = 32
 
 const openSpring = createSpring({ mass: 1, stiffness: 360, dampingRatio: 0.78 }, 0, 1)
 const cornersSpring = createSpring({ mass: 1, stiffness: 300, dampingRatio: 0.78 }, 1, 0)
@@ -711,8 +711,8 @@ const heroAvatarStyle = computed(() => ({
   position: fixed;
   top: -9999px;
   left: -9999px;
-  width: 196px;
-  padding: 8px;
+  width: 152px;
+  padding: 6px;
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -721,11 +721,11 @@ const heroAvatarStyle = computed(() => ({
 }
 
 .morph-user-stub {
-  height: 46px;
+  height: 42px;
 }
 
 .morph-item-stub {
-  height: 40px;
+  height: 36px;
 }
 
 .liquid-morph-stage {
@@ -751,14 +751,14 @@ const heroAvatarStyle = computed(() => ({
   fill: var(--nfr-glass-shadow-mask);
 }
 
-/* Authentic High-Transparency Frosted Glass + Micro-Grain */
+/* Authentic FlClash Low-Blur Translucent Frosted Glass + Micro-Grain */
 .morph-glass-pane {
   position: absolute;
   pointer-events: none;
   background: var(--nfr-liquid-menu-bg);
-  backdrop-filter: blur(var(--nfr-glass-blur)) saturate(var(--nfr-glass-sat))
+  backdrop-filter: blur(var(--nfr-glass-menu-blur)) saturate(var(--nfr-glass-sat))
     brightness(var(--nfr-liquid-brightness));
-  -webkit-backdrop-filter: blur(var(--nfr-glass-blur)) saturate(var(--nfr-glass-sat))
+  -webkit-backdrop-filter: blur(var(--nfr-glass-menu-blur)) saturate(var(--nfr-glass-sat))
     brightness(var(--nfr-liquid-brightness));
   will-change: clip-path;
 }
@@ -836,7 +836,7 @@ const heroAvatarStyle = computed(() => ({
   position: absolute;
   top: 0;
   left: 0;
-  padding: 8px;
+  padding: 6px;
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -845,16 +845,16 @@ const heroAvatarStyle = computed(() => ({
 }
 
 .morph-user-row {
-  height: 46px;
-  padding: 6px 8px;
+  height: 42px;
+  padding: 5px 6px;
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 9px;
 }
 
 .morph-avatar-slot {
-  width: 34px;
-  height: 34px;
+  width: 32px;
+  height: 32px;
   flex-shrink: 0;
 }
 
@@ -867,7 +867,7 @@ const heroAvatarStyle = computed(() => ({
 }
 
 .morph-username {
-  font-size: 13.5px;
+  font-size: 13px;
   font-weight: 600;
   color: var(--nfr-text);
   line-height: 1.25;
@@ -877,25 +877,25 @@ const heroAvatarStyle = computed(() => ({
 }
 
 .morph-user-role {
-  font-size: 11px;
+  font-size: 10.5px;
   color: var(--nfr-text-secondary);
   line-height: 1.2;
 }
 
 .morph-item {
   width: 100%;
-  height: 40px;
-  padding: 0 11px;
+  height: 36px;
+  padding: 0 9px;
   border: none;
-  border-radius: 12px;
+  border-radius: 11px;
   background: transparent;
   color: var(--nfr-text);
-  font-size: 13.5px;
+  font-size: 13px;
   font-weight: 500;
   font-family: inherit;
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   cursor: pointer;
   text-align: left;
   -webkit-tap-highlight-color: transparent;
