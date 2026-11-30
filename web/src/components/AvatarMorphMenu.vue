@@ -752,6 +752,8 @@ const heroAvatarStyle = computed(() => ({
 }
 
 /* Authentic FlClash Low-Blur Translucent Frosted Glass + Micro-Grain */
+/* NOTE: Never set will-change: clip-path here! On mobile Chromium it creates an
+   isolated compositor root that breaks backdrop-filter sampling of the page behind it. */
 .morph-glass-pane {
   position: absolute;
   pointer-events: none;
@@ -760,7 +762,6 @@ const heroAvatarStyle = computed(() => ({
     brightness(var(--nfr-liquid-brightness));
   -webkit-backdrop-filter: blur(var(--nfr-glass-menu-blur)) saturate(var(--nfr-glass-sat))
     brightness(var(--nfr-liquid-brightness));
-  will-change: clip-path;
 }
 
 .morph-glass-pane::after {

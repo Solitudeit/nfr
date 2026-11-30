@@ -292,11 +292,22 @@ export const useThemeStore = defineStore('theme', () => {
           : '#FFFFFF'
         : glass === 'ultra'
           ? dark
-            ? 'rgba(18, 22, 31, 0.34)'
-            : 'rgba(255, 255, 255, 0.34)'
+            ? 'rgba(20, 24, 34, 0.24)'
+            : 'rgba(255, 255, 255, 0.22)'
           : dark
-            ? 'rgba(22, 26, 35, 0.46)'
-            : 'rgba(255, 255, 255, 0.46)'
+            ? 'rgba(22, 26, 36, 0.36)'
+            : 'rgba(255, 255, 255, 0.34)'
+
+    const popoverSurface =
+      glass === 'none'
+        ? modalSurface
+        : glass === 'ultra'
+          ? dark
+            ? 'rgba(20, 24, 35, 0.18)'
+            : 'rgba(255, 255, 255, 0.18)'
+          : dark
+            ? 'rgba(22, 26, 36, 0.30)'
+            : 'rgba(255, 255, 255, 0.28)'
 
     return {
       common: {
@@ -311,7 +322,7 @@ export const useThemeStore = defineStore('theme', () => {
         bodyColor: dark ? (oled ? '#000000' : '#090A0E') : '#F6F7F9',
         cardColor: dark ? (oled ? '#0D0F14' : '#14161C') : '#FFFFFF',
         modalColor: modalSurface,
-        popoverColor: modalSurface,
+        popoverColor: popoverSurface,
         tableColor: dark ? (oled ? '#0D0F14' : '#14161C') : '#FFFFFF',
         inputColor: dark ? (oled ? '#11141B' : '#181B23') : '#FFFFFF',
         borderColor: dark ? 'rgba(255, 255, 255, 0.09)' : 'rgba(24, 24, 27, 0.09)',
