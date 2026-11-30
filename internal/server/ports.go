@@ -10,72 +10,133 @@ import (
 	"github.com/solitudeit/nfr/internal/store"
 )
 
-// leaseTTL is how long a reserved port survives while a form is filled in.
+// leaseTTL is how long a reserved port (or port range) survives while a form is filled in.
 const leaseTTL = 10 * time.Minute
 
-// AllocatePort reserves a free remote port for ten minutes. The network
-// selects the port space: "tcp" (the default, also used by http tunnels) or
-// "udp".
+// AllocatePort reserves a single free remote port for ten minutes.
 func (s *Server) AllocatePort(tunnelID, network string) (api.AllocateResponse, error) {
+	return s.AllocatePortRange(tunnelID, network, 1)
+}
+
+// AllocatePortRange reserves a contiguous range of `count` free remote ports
+// (1..store.MaxPortRangeSpan) in the requested network space ("tcp" or "udp").
+func (s *Server) AllocatePortRange(tunnelID, network string, count int) (api.AllocateResponse, error) {
 	if network != "udp" {
 		network = "tcp"
 	}
+	if count <= 0 {
+		count = 1
+	}
+	if count > store.MaxPortRangeSpan {
+		return api.AllocateResponse{}, errBad("count", fmt.Sprintf("单条端口范围隧道最多支持 %d 个端口", store.MaxPortRangeSpan))
+	}
+	sysPorts := s.systemPorts(network)
 	var out api.AllocateResponse
 	err := s.st.Update(func(st *store.State) error {
 		now := time.Now().UTC()
 		st.PruneLeases(now)
-		port, err := pickPort(st, tunnelID, network)
+		start, end, err := pickPortRange(st, tunnelID, network, count, sysPorts)
 		if err != nil {
 			return err
 		}
+		portEnd := 0
+		if end > start {
+			portEnd = end
+		}
 		lease := store.Lease{
 			ID:        store.NewID(),
-			Port:      port,
+			Port:      start,
+			PortEnd:   portEnd,
 			Network:   network,
 			TunnelID:  tunnelID,
 			ExpiresAt: now.Add(leaseTTL),
 		}
 		st.Leases = append(st.Leases, lease)
-		out = api.AllocateResponse{Port: port, LeaseID: lease.ID, ExpiresAt: lease.ExpiresAt}
+		out = api.AllocateResponse{
+			Port:      start,
+			PortEnd:   portEnd,
+			LeaseID:   lease.ID,
+			ExpiresAt: lease.ExpiresAt,
+		}
 		return nil
 	})
 	return out, err
 }
 
-// pickPort scans the configured range for a port that is neither registered
-// nor leased nor currently bindable, in the requested port space.
-func pickPort(st *store.State, excludeTunnel, network string) (int, error) {
+// pickPort scans the configured range for a single free port.
+func pickPort(st *store.State, excludeTunnel, network string, sysPorts map[int]bool) (int, error) {
+	start, _, err := pickPortRange(st, excludeTunnel, network, 1, sysPorts)
+	return start, err
+}
+
+// pickPortRange scans st.Settings.PortRange for `count` contiguous ports that
+// are free in store, leases, system ports, and bindable on the host OS.
+func pickPortRange(st *store.State, excludeTunnel, network string, count int, sysPorts map[int]bool) (int, int, error) {
+	if count <= 0 {
+		count = 1
+	}
 	lo, hi := st.Settings.PortRange[0], st.Settings.PortRange[1]
 	if lo <= 0 || hi < lo {
 		lo, hi = 20000, 29999
 	}
-	taken := make(map[int]bool, len(st.Tunnels)+len(st.Leases))
+	if hi-lo+1 < count {
+		return 0, 0, errConflict("port_range_exhausted", fmt.Sprintf("可用端口区间 %d-%d 不足以分配 %d 个连续端口", lo, hi, count))
+	}
+	taken := make(map[int]bool, len(st.Tunnels)*2+len(st.Leases)+len(sysPorts))
+	for p := range sysPorts {
+		taken[p] = true
+	}
 	for _, t := range st.Tunnels {
 		if t.ID != excludeTunnel && t.RemotePort > 0 && store.TunnelNetwork(t.Type) == network {
-			taken[t.RemotePort] = true
+			for p := t.RemotePort; p <= t.PortEnd(); p++ {
+				taken[p] = true
+			}
 		}
 	}
 	for _, l := range st.Leases {
-		net := l.Network
-		if net == "" {
-			net = "tcp" // leases written before the field existed were TCP.
+		netKind := l.Network
+		if netKind == "" {
+			netKind = "tcp"
 		}
-		if net == network {
-			taken[l.Port] = true
+		if netKind == network {
+			for p := l.Port; p <= l.EndPort(); p++ {
+				taken[p] = true
+			}
 		}
 	}
-	// Start somewhere random so concurrent nodes do not race for the same
-	// low port, then wrap around the whole range.
-	span := hi - lo + 1
-	start := int(auth.RandomBytes(1)[0]) % span
-	for i := 0; i < span; i++ {
-		p := lo + (start+i)%span
-		if taken[p] || !canListen(network, p) {
+
+	// Start somewhere random so concurrent requests spread out across the range.
+	maxStart := hi - count + 1
+	candidates := maxStart - lo + 1
+	offset := int(auth.RandomBytes(1)[0]) % candidates
+	for i := 0; i < candidates; i++ {
+		s := lo + (offset+i)%candidates
+		ok := true
+		for p := s; p < s+count; p++ {
+			if taken[p] {
+				ok = false
+				break
+			}
+		}
+		if !ok {
 			continue
 		}
-		return p, nil
+		// Verify host OS bindability for every port in the contiguous span.
+		for p := s; p < s+count; p++ {
+			if !canListen(network, p) {
+				taken[p] = true
+				ok = false
+				break
+			}
+		}
+		if ok {
+			return s, s + count - 1, nil
+		}
 	}
-	return 0, errConflict("port_range_exhausted", fmt.Sprintf("no free port in range %d-%d", lo, hi))
+	if count == 1 {
+		return 0, 0, errConflict("port_range_exhausted", fmt.Sprintf("no free port in range %d-%d", lo, hi))
+	}
+	return 0, 0, errConflict("port_range_exhausted", fmt.Sprintf("区间 %d-%d 内找不到 %d 个连续空闲端口", lo, hi, count))
 }
 
 // canListen reports whether a wildcard bind on port succeeds right now.
@@ -96,11 +157,13 @@ func canListen(network string, port int) bool {
 	return true
 }
 
-// consumeLease validates and removes a reservation, returning an error the
-// console can show when the port moved on.
-func consumeLease(st *store.State, leaseID string, port int, tunnelID, network string) error {
+// consumeLease validates and removes a single-port or range reservation.
+func consumeLease(st *store.State, leaseID string, portStart, portEnd int, tunnelID, network string) error {
 	if leaseID == "" {
 		return nil
+	}
+	if portEnd <= 0 {
+		portEnd = portStart
 	}
 	now := time.Now().UTC()
 	for i := range st.Leases {
@@ -111,10 +174,10 @@ func consumeLease(st *store.State, leaseID string, port int, tunnelID, network s
 		if now.After(l.ExpiresAt) {
 			return errConflict("lease_expired", "the reserved port expired, request a new one")
 		}
-		if l.Port != port {
+		if l.Port != portStart || l.EndPort() != portEnd {
 			return errConflict("lease_mismatch", "the reserved port does not match the requested port")
 		}
-		if net := l.Network; net != "" && net != network {
+		if netKind := l.Network; netKind != "" && netKind != network {
 			return errConflict("lease_mismatch", "the reserved port belongs to the other protocol, request a new one")
 		}
 		if l.TunnelID != "" && l.TunnelID != tunnelID {

@@ -319,7 +319,7 @@ func (s *Server) apiAllocate(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, resp)
 		return
 	}
-	resp, err := s.AllocatePort(req.TunnelID, req.Network)
+	resp, err := s.AllocatePortRange(req.TunnelID, req.Network, req.Count)
 	if err != nil {
 		writeErr2(w, err)
 		return
@@ -544,8 +544,8 @@ func writeErr(w http.ResponseWriter, status int, code, msg string) {
 }
 
 func writeErr2(w http.ResponseWriter, err error) {
-	status, code := statusOf(err)
-	writeErr(w, status, code, err.Error())
+	status, body := ErrorBody(err)
+	writeJSON(w, status, body)
 }
 
 func decode(w http.ResponseWriter, r *http.Request, v any) bool {

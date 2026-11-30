@@ -1,11 +1,31 @@
+import type { PortConflict } from '@/types/api'
+
 export class APIError extends Error {
   status: number
+  code?: string
   retryAfterSeconds?: number
+  conflicts?: PortConflict[]
+  suggestedStart?: number
+  suggestedEnd?: number
 
-  constructor(status: number, message: string, retryAfterSeconds?: number) {
+  constructor(
+    status: number,
+    message: string,
+    retryAfterSeconds?: number,
+    extra?: {
+      code?: string
+      conflicts?: PortConflict[]
+      suggestedStart?: number
+      suggestedEnd?: number
+    }
+  ) {
     super(message)
     this.status = status
     this.retryAfterSeconds = retryAfterSeconds
+    this.code = extra?.code
+    this.conflicts = extra?.conflicts
+    this.suggestedStart = extra?.suggestedStart
+    this.suggestedEnd = extra?.suggestedEnd
   }
 }
 
@@ -79,7 +99,20 @@ export async function apiRequest<T>(
       (typeof data.message === 'string' && data.message) ||
       `请求失败 (${res.status})`
     const retry = typeof data.retry_after_seconds === 'number' ? data.retry_after_seconds : undefined
-    throw new APIError(res.status, msg, retry)
+    const code = typeof data.code === 'string' ? data.code : undefined
+    const conflicts = Array.isArray(data.conflicts)
+      ? (data.conflicts as PortConflict[]).filter(
+          (c) => c && typeof c.port === 'number' && typeof c.reason === 'string'
+        )
+      : undefined
+    const suggestedStart = typeof data.suggested_start === 'number' ? data.suggested_start : undefined
+    const suggestedEnd = typeof data.suggested_end === 'number' ? data.suggested_end : undefined
+    throw new APIError(res.status, msg, retry, {
+      code,
+      conflicts: conflicts && conflicts.length > 0 ? conflicts : undefined,
+      suggestedStart,
+      suggestedEnd,
+    })
   }
 
   return data as T

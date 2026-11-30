@@ -71,6 +71,7 @@ var mysqlDDL = []string{
 		type VARCHAR(16) NOT NULL,
 		local_addr VARCHAR(255) NOT NULL,
 		remote_port INT NOT NULL DEFAULT 0,
+		remote_port_end INT NOT NULL DEFAULT 0,
 		hosts_json TEXT,
 		enabled TINYINT(1) NOT NULL DEFAULT 1,
 		bandwidth_kb INT NOT NULL DEFAULT 0,
@@ -112,6 +113,7 @@ var mysqlDDL = []string{
 	`CREATE TABLE IF NOT EXISTS nfr_leases (
 		id VARCHAR(64) NOT NULL PRIMARY KEY,
 		port INT NOT NULL,
+		port_end INT NOT NULL DEFAULT 0,
 		network VARCHAR(16) NOT NULL DEFAULT 'tcp',
 		tunnel_id VARCHAR(64) NOT NULL DEFAULT '',
 		expires_at DATETIME(6) NOT NULL
@@ -199,6 +201,12 @@ func ensureMySQLSchema(ctx context.Context, db *sql.DB) error {
 		return err
 	}
 	if err := ensureMySQLColumn(ctx, db, "nfr_users", "total_out_bytes", "BIGINT NOT NULL DEFAULT 0 AFTER total_in_bytes"); err != nil {
+		return err
+	}
+	if err := ensureMySQLColumn(ctx, db, "nfr_tunnels", "remote_port_end", "INT NOT NULL DEFAULT 0 AFTER remote_port"); err != nil {
+		return err
+	}
+	if err := ensureMySQLColumn(ctx, db, "nfr_leases", "port_end", "INT NOT NULL DEFAULT 0 AFTER port"); err != nil {
 		return err
 	}
 	return nil
@@ -338,11 +346,11 @@ func saveStateToMySQL(ctx context.Context, db *sql.DB, key []byte, in State) err
 		hostsRaw, _ := json.Marshal(t.Hosts)
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO nfr_tunnels (
-				id, owner_id, name, node_id, type, local_addr, remote_port, hosts_json,
+				id, owner_id, name, node_id, type, local_addr, remote_port, remote_port_end, hosts_json,
 				enabled, bandwidth_kb, quota_mb, used_bytes, usage_month, quota_paused,
 				quota_reason, managed_by_config, created_at, updated_at
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			t.ID, t.OwnerID, t.Name, t.NodeID, t.Type, t.Local, t.RemotePort, string(hostsRaw),
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			t.ID, t.OwnerID, t.Name, t.NodeID, t.Type, t.Local, t.RemotePort, t.RemotePortEnd, string(hostsRaw),
 			t.Enabled, t.BandwidthKB, t.QuotaMB, t.UsedBytes, t.UsageMonth, t.QuotaPaused,
 			t.QuotaReason, t.ManagedByConfig, utcOrNow(t.CreatedAt), utcOrNow(t.UpdatedAt),
 		); err != nil {
@@ -375,9 +383,9 @@ func saveStateToMySQL(ctx context.Context, db *sql.DB, key []byte, in State) err
 
 	for _, l := range disk.Leases {
 		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO nfr_leases (id, port, network, tunnel_id, expires_at)
-			VALUES (?, ?, ?, ?, ?)`,
-			l.ID, l.Port, l.Network, l.TunnelID, utcOrNow(l.ExpiresAt),
+			INSERT INTO nfr_leases (id, port, port_end, network, tunnel_id, expires_at)
+			VALUES (?, ?, ?, ?, ?, ?)`,
+			l.ID, l.Port, l.PortEnd, l.Network, l.TunnelID, utcOrNow(l.ExpiresAt),
 		); err != nil {
 			return fmt.Errorf("insert lease: %w", err)
 		}
@@ -497,7 +505,7 @@ func loadStateFromMySQL(ctx context.Context, db *sql.DB, key []byte) (State, err
 
 	// Tunnels
 	rows, err = db.QueryContext(ctx, `
-		SELECT id, owner_id, name, node_id, type, local_addr, remote_port, hosts_json,
+		SELECT id, owner_id, name, node_id, type, local_addr, remote_port, remote_port_end, hosts_json,
 			enabled, bandwidth_kb, quota_mb, used_bytes, usage_month, quota_paused,
 			quota_reason, managed_by_config, created_at, updated_at
 		FROM nfr_tunnels ORDER BY created_at ASC, id ASC`)
@@ -508,7 +516,7 @@ func loadStateFromMySQL(ctx context.Context, db *sql.DB, key []byte) (State, err
 		var t Tunnel
 		var hostsJSON sql.NullString
 		if err := rows.Scan(
-			&t.ID, &t.OwnerID, &t.Name, &t.NodeID, &t.Type, &t.Local, &t.RemotePort, &hostsJSON,
+			&t.ID, &t.OwnerID, &t.Name, &t.NodeID, &t.Type, &t.Local, &t.RemotePort, &t.RemotePortEnd, &hostsJSON,
 			&t.Enabled, &t.BandwidthKB, &t.QuotaMB, &t.UsedBytes, &t.UsageMonth, &t.QuotaPaused,
 			&t.QuotaReason, &t.ManagedByConfig, &t.CreatedAt, &t.UpdatedAt,
 		); err != nil {
@@ -574,13 +582,13 @@ func loadStateFromMySQL(ctx context.Context, db *sql.DB, key []byte) (State, err
 	rows.Close()
 
 	// Leases
-	rows, err = db.QueryContext(ctx, `SELECT id, port, network, tunnel_id, expires_at FROM nfr_leases`)
+	rows, err = db.QueryContext(ctx, `SELECT id, port, port_end, network, tunnel_id, expires_at FROM nfr_leases`)
 	if err != nil {
 		return State{}, fmt.Errorf("query nfr_leases: %w", err)
 	}
 	for rows.Next() {
 		var l Lease
-		if err := rows.Scan(&l.ID, &l.Port, &l.Network, &l.TunnelID, &l.ExpiresAt); err != nil {
+		if err := rows.Scan(&l.ID, &l.Port, &l.PortEnd, &l.Network, &l.TunnelID, &l.ExpiresAt); err != nil {
 			rows.Close()
 			return State{}, err
 		}

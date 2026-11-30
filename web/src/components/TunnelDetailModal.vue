@@ -8,7 +8,11 @@ import {
   copyToClipboard,
   formatBytes,
   formatRate,
+  isPortRangeTunnel,
   tunnelHttpHref,
+  tunnelLocalDisplay,
+  tunnelPortCount,
+  tunnelPortLabel,
   tunnelPublicAddress,
 } from '@/utils/format'
 import ProbeBadge from '@/components/ProbeBadge.vue'
@@ -140,15 +144,23 @@ async function handleProbe() {
         </div>
         <div class="detail-row">
           <span class="row-k">协议类型</span>
-          <span class="row-v nfr-mono">{{ liveTunnel.type.toUpperCase() }}</span>
+          <span class="row-v nfr-mono">
+            {{ liveTunnel.type.toUpperCase() }}
+            <template v-if="liveTunnel.online && liveTunnel.transport">
+              · {{ liveTunnel.transport === 'quic' ? 'QUIC (UDP)' : 'TLS/TCP' }}
+            </template>
+          </span>
         </div>
         <div class="detail-row">
           <span class="row-k">本地目标</span>
-          <span class="row-v nfr-mono nfr-break">{{ liveTunnel.local }}</span>
+          <span class="row-v nfr-mono nfr-break">{{ tunnelLocalDisplay(liveTunnel) }}</span>
         </div>
         <div v-if="liveTunnel.remote_port > 0" class="detail-row">
-          <span class="row-k">远程端口</span>
-          <span class="row-v nfr-mono">{{ liveTunnel.remote_port }}</span>
+          <span class="row-k">{{ isPortRangeTunnel(liveTunnel) ? '远程端口范围' : '远程端口' }}</span>
+          <span class="row-v nfr-mono">
+            {{ tunnelPortLabel(liveTunnel) }}
+            <template v-if="isPortRangeTunnel(liveTunnel)">（共 {{ tunnelPortCount(liveTunnel) }} 个）</template>
+          </span>
         </div>
         <div v-if="liveTunnel.hosts && liveTunnel.hosts.length > 0" class="detail-row">
           <span class="row-k">绑定域名</span>
@@ -176,6 +188,12 @@ async function handleProbe() {
             {{ liveTunnel.bandwidth_kb ? `${liveTunnel.bandwidth_kb} KB/s` : '不限速' }}
             ·
             {{ liveTunnel.quota_mb ? `${liveTunnel.quota_mb} MB/月` : '不限额' }}
+          </span>
+        </div>
+        <div v-if="liveTunnel.failed_ports && liveTunnel.failed_ports.length > 0" class="detail-row">
+          <span class="row-k">端口占用警告</span>
+          <span class="row-v warn-text nfr-mono nfr-break">
+            以下端口未能绑定（被宿主机其他进程占用）：{{ liveTunnel.failed_ports.join(', ') }}
           </span>
         </div>
         <div v-if="liveTunnel.target_down || liveTunnel.quota_paused" class="detail-row">

@@ -77,13 +77,14 @@ func (p *Panel) buildConfigsPayload() configsPayload {
 		proxies := make([]config.ProxyConfig, 0, len(byNode[n.ID]))
 		for _, t := range byNode[n.ID] {
 			proxies = append(proxies, config.ProxyConfig{
-				Name:        t.Name,
-				Type:        t.Type,
-				Local:       t.Local,
-				RemotePort:  t.RemotePort,
-				Hosts:       t.Hosts,
-				BandwidthKB: t.BandwidthKB,
-				QuotaMB:     t.QuotaMB,
+				Name:          t.Name,
+				Type:          t.Type,
+				Local:         t.Local,
+				RemotePort:    t.RemotePort,
+				RemotePortEnd: t.RemotePortEnd,
+				Hosts:         t.Hosts,
+				BandwidthKB:   t.BandwidthKB,
+				QuotaMB:       t.QuotaMB,
 			})
 		}
 		nodeTok := p.srv.UserAuthToken(n.OwnerID)
@@ -157,13 +158,14 @@ func (p *Panel) buildTunnelConfigPayload(t api.Tunnel) tunnelConfigPayload {
 		CA:         useCA,
 		Proxies: []config.ProxyConfig{
 			{
-				Name:        t.Name,
-				Type:        t.Type,
-				Local:       t.Local,
-				RemotePort:  t.RemotePort,
-				Hosts:       t.Hosts,
-				BandwidthKB: t.BandwidthKB,
-				QuotaMB:     t.QuotaMB,
+				Name:          t.Name,
+				Type:          t.Type,
+				Local:         t.Local,
+				RemotePort:    t.RemotePort,
+				RemotePortEnd: t.RemotePortEnd,
+				Hosts:         t.Hosts,
+				BandwidthKB:   t.BandwidthKB,
+				QuotaMB:       t.QuotaMB,
 			},
 		},
 	}

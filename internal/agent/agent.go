@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"os"
 	"runtime"
 	"strings"
 	"sync"
@@ -34,8 +35,11 @@ type Options struct {
 	Pin       string
 	// CA verifies the server with the system trust store instead of pinning
 	// its certificate fingerprint (used when the server runs ACME).
-	CA     bool
-	Logger *slog.Logger
+	CA bool
+	// Transport selects "auto" (default: try QUIC then fall back to TCP),
+	// "quic" (require QUIC), or "tcp" (force TLS+TCP yamux).
+	Transport string
+	Logger    *slog.Logger
 }
 
 // tunnelRoute is the local destination of one tunnel plus how to talk to it.
@@ -52,7 +56,7 @@ type Agent struct {
 	mu     sync.Mutex
 	nodeID string                 // active node id returned by welcome
 	routes map[string]tunnelRoute // tunnel id -> local destination
-	sess   *yamux.Session
+	sess   transport.MuxSession
 
 	// ctrl is the control stream of the current session, guarded by wmu
 	// because streams report dial failures from their own goroutines.
@@ -156,35 +160,12 @@ func (a *Agent) session(ctx context.Context) error {
 		return fmt.Errorf("%w: 未配置服务端证书指纹 pin 且未启用 ca = true，拒绝建立未验证的 TLS 连接", errRejected)
 	}
 	a.lg.Info(fmt.Sprintf("连接节点: %s", a.opt.Addr))
-	dialer := &net.Dialer{Timeout: 15 * time.Second, KeepAlive: 30 * time.Second}
-	raw, err := dialer.DialContext(ctx, "tcp", a.opt.Addr)
-	if err != nil {
-		return err
-	}
-	transport.TuneTCPConn(raw)
 	tlsCfg := transport.ClientConfig(host, a.opt.Pin)
 	if a.opt.CA {
 		tlsCfg = transport.PublicClientConfig(host)
 	}
-	tc := tls.Client(raw, tlsCfg)
-	hctx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	err = tc.HandshakeContext(hctx)
-	cancel()
+	sess, err := a.dialMux(ctx, a.opt.Addr, tlsCfg)
 	if err != nil {
-		raw.Close()
-		return err
-	}
-	if !a.opt.CA {
-		pin := transport.PinOf(tc.ConnectionState())
-		if transport.FormatPin(pin) != transport.FormatPin(a.opt.Pin) {
-			raw.Close()
-			return errors.New("服务端证书指纹已变更，拒绝连接")
-		}
-	}
-
-	sess, err := yamux.Client(tc, yamuxConfig())
-	if err != nil {
-		tc.Close()
 		return err
 	}
 	defer sess.Close()
@@ -245,7 +226,7 @@ func (a *Agent) session(ctx context.Context) error {
 		return fmt.Errorf("unexpected frame %q after auth", f.Type)
 	}
 	_ = ctrl.SetReadDeadline(time.Time{})
-	a.lg.Info(fmt.Sprintf("登录节点成功, RunId: %s", f.NodeID))
+	a.lg.Info(fmt.Sprintf("登录节点成功, RunId: %s, 传输: %s", f.NodeID, strings.ToUpper(sess.Transport())))
 	pendingUpdateVer := strings.TrimSpace(f.LatestVersion)
 	updateHintShown := false
 
@@ -263,6 +244,9 @@ func (a *Agent) session(ctx context.Context) error {
 	}()
 
 	go a.acceptLoop(ctx, sess)
+	if sess.SupportsDatagrams() {
+		go a.datagramLoop(ctx, sess, stop)
+	}
 
 	// Proactive client-side heartbeat (15s cadence, 45s read deadline) so NAT
 	// drops or blackholed links recover rapidly instead of lingering 90s.
@@ -378,7 +362,174 @@ func (a *Agent) applyConfig(f *proto.Frame) {
 	}
 }
 
-func (a *Agent) acceptLoop(ctx context.Context, sess *yamux.Session) {
+func (a *Agent) dialMux(ctx context.Context, addr string, tlsCfg *tls.Config) (transport.MuxSession, error) {
+	mode := strings.ToLower(strings.TrimSpace(a.opt.Transport))
+	if mode == "" {
+		mode = strings.ToLower(strings.TrimSpace(os.Getenv("NFR_TRANSPORT")))
+	}
+	if mode == "" {
+		mode = "auto"
+	}
+
+	dialQUICOnce := func(dctx context.Context) (transport.MuxSession, error) {
+		qs, err := transport.DialQUIC(dctx, addr, tlsCfg.Clone())
+		if err != nil {
+			return nil, err
+		}
+		if !a.opt.CA {
+			pin := transport.PinOf(qs.TLSConnectionState())
+			if transport.FormatPin(pin) != transport.FormatPin(a.opt.Pin) {
+				_ = qs.Close()
+				return nil, fmt.Errorf("%w: 服务端证书指纹已变更，拒绝连接", errRejected)
+			}
+		}
+		return qs, nil
+	}
+
+	dialTCPOnce := func(dctx context.Context) (transport.MuxSession, error) {
+		dialer := &net.Dialer{Timeout: 15 * time.Second, KeepAlive: 30 * time.Second}
+		raw, err := dialer.DialContext(dctx, "tcp", addr)
+		if err != nil {
+			return nil, err
+		}
+		transport.TuneTCPConn(raw)
+		tc := tls.Client(raw, tlsCfg.Clone())
+		hctx, cancel := context.WithTimeout(dctx, 15*time.Second)
+		err = tc.HandshakeContext(hctx)
+		cancel()
+		if err != nil {
+			raw.Close()
+			return nil, err
+		}
+		if !a.opt.CA {
+			pin := transport.PinOf(tc.ConnectionState())
+			if transport.FormatPin(pin) != transport.FormatPin(a.opt.Pin) {
+				raw.Close()
+				return nil, fmt.Errorf("%w: 服务端证书指纹已变更，拒绝连接", errRejected)
+			}
+		}
+		ys, err := yamux.Client(tc, yamuxConfig())
+		if err != nil {
+			tc.Close()
+			return nil, err
+		}
+		return transport.NewYamuxSession(ys), nil
+	}
+
+	switch mode {
+	case "tcp":
+		return dialTCPOnce(ctx)
+	case "quic":
+		qctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		defer cancel()
+		sess, err := dialQUICOnce(qctx)
+		if err != nil {
+			return nil, fmt.Errorf("quic dial failed: %w", err)
+		}
+		return sess, nil
+	default:
+		// Happy-Eyeballs auto mode: start QUIC first with a 500ms head-start so
+		// QUIC wins cleanly on healthy UDP networks without dialing TCP; if UDP
+		// is blocked or slow, race TLS/TCP in parallel and keep whichever wins.
+		type dialRes struct {
+			sess transport.MuxSession
+			err  error
+		}
+		qctx, qcancel := context.WithTimeout(ctx, 3500*time.Millisecond)
+		qch := make(chan dialRes, 1)
+		go func() {
+			s, err := dialQUICOnce(qctx)
+			qch <- dialRes{sess: s, err: err}
+		}()
+
+		headStart := time.NewTimer(500 * time.Millisecond)
+		select {
+		case r := <-qch:
+			headStart.Stop()
+			qcancel()
+			if r.err == nil {
+				return r.sess, nil
+			}
+			if errors.Is(r.err, errRejected) {
+				return nil, r.err
+			}
+			a.lg.Debug("QUIC 建连未就绪，自动降级至 TLS/TCP", "addr", addr, "err", r.err)
+			return dialTCPOnce(ctx)
+		case <-headStart.C:
+			// QUIC still in flight; kick off TLS/TCP fallback in parallel.
+			tctx, tcancel := context.WithCancel(ctx)
+			tch := make(chan dialRes, 1)
+			go func() {
+				s, err := dialTCPOnce(tctx)
+				tch <- dialRes{sess: s, err: err}
+			}()
+
+			drainLoser := func(ch <-chan dialRes, cancel context.CancelFunc) {
+				cancel()
+				go func() {
+					if r := <-ch; r.sess != nil {
+						_ = r.sess.Close()
+					}
+				}()
+			}
+
+			var qErr, tErr error
+			qDone, tDone := false, false
+			for !qDone || !tDone {
+				select {
+				case r := <-qch:
+					qDone = true
+					if r.err == nil {
+						drainLoser(tch, tcancel)
+						qcancel()
+						return r.sess, nil
+					}
+					qErr = r.err
+					if errors.Is(r.err, errRejected) {
+						drainLoser(tch, tcancel)
+						qcancel()
+						return nil, r.err
+					}
+				case r := <-tch:
+					tDone = true
+					if r.err == nil {
+						drainLoser(qch, qcancel)
+						tcancel()
+						a.lg.Debug("QUIC 建连较慢或受限，已自动切换至 TLS/TCP", "addr", addr)
+						return r.sess, nil
+					}
+					tErr = r.err
+					if errors.Is(r.err, errRejected) {
+						drainLoser(qch, qcancel)
+						tcancel()
+						return nil, r.err
+					}
+				case <-ctx.Done():
+					drainLoser(qch, qcancel)
+					drainLoser(tch, tcancel)
+					return nil, ctx.Err()
+				}
+			}
+			qcancel()
+			tcancel()
+			if tErr != nil {
+				return nil, tErr
+			}
+			return nil, qErr
+		case <-ctx.Done():
+			headStart.Stop()
+			qcancel()
+			go func() {
+				if r := <-qch; r.sess != nil {
+					_ = r.sess.Close()
+				}
+			}()
+			return nil, ctx.Err()
+		}
+	}
+}
+
+func (a *Agent) acceptLoop(ctx context.Context, sess transport.MuxSession) {
 	for {
 		conn, err := sess.Accept()
 		if err != nil {
@@ -403,15 +554,19 @@ func (a *Agent) handleStream(ctx context.Context, st net.Conn) {
 		a.lg.Warn("stream for unknown tunnel", "tunnel", h.Tunnel)
 		return
 	}
+	target := route.local
+	if h.Port > 0 {
+		target = replaceHostPort(route.local, h.Port)
+	}
 	if route.kind == "udp" {
-		a.serveUDPStream(st, h.Tunnel, route.local)
+		a.serveUDPStream(st, h.Tunnel, target)
 		return
 	}
 	dialer := &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
-	hc, err := dialer.DialContext(ctx, "tcp", route.local)
+	hc, err := dialer.DialContext(ctx, "tcp", target)
 	if err != nil {
-		a.lg.Warn("cannot reach local service", "tunnel", h.Tunnel, "local", route.local, "err", err)
-		a.reportDialFailed(h.Tunnel, route.local, err)
+		a.lg.Warn("cannot reach local service", "tunnel", h.Tunnel, "local", target, "err", err)
+		a.reportDialFailed(h.Tunnel, target, err)
 		return
 	}
 	transport.TuneTCPConn(hc)

@@ -21,55 +21,161 @@ import {
 import {
   CheckmarkCircleOutline,
   DocumentTextOutline,
+  LayersOutline,
+  LinkOutline,
   RefreshOutline,
+  SwapHorizontalOutline,
   WarningOutline,
 } from '@vicons/ionicons5'
-import { apiRequest } from '@/api/client'
+import { APIError, apiRequest } from '@/api/client'
 import { useDashboardStore } from '@/stores/dashboard'
-import type { AllocateResponse, Tunnel } from '@/types/api'
-import { tunnelPublicAddress } from '@/utils/format'
+import type { AllocateResponse, PortConflict, Tunnel } from '@/types/api'
+import {
+  MAX_PORT_RANGE_SPAN,
+  isPortRangeTunnel,
+  parsePortRangeText,
+  tunnelLocalDisplay,
+  tunnelPortCount,
+  tunnelPublicAddress,
+} from '@/utils/format'
 import TunnelConfigModal from '@/components/TunnelConfigModal.vue'
 
 const router = useRouter()
 const message = useMessage()
 const dashStore = useDashboardStore()
 
+const mode = ref<'single' | 'range'>('single')
+
 const form = reactive({
   name: '',
   local_host: '',
   local_port: null as number | null,
+  local_range: '',
   type: 'tcp' as 'tcp' | 'udp' | 'http',
   remote_port: null as number | null,
+  remote_range: '',
+  range_count: 10,
   primary_host: '',
   bandwidth_kb: null as number | null,
   quota_mb: null as number | null,
 })
 
+const localRangeTouched = ref(false)
 const errors = reactive<Record<string, string>>({})
 const leaseID = ref('')
-const leasedPort = ref<number | null>(null)
+const leasedStart = ref<number | null>(null)
+const leasedEnd = ref<number | null>(null)
 const allocating = ref(false)
 const submitting = ref(false)
+
+const conflictState = ref<{
+  message: string
+  conflicts: PortConflict[]
+  suggestedStart?: number
+  suggestedEnd?: number
+} | null>(null)
 
 const createdTunnel = ref<Tunnel | null>(null)
 const configModalOpen = ref(false)
 
 const serverDomain = computed(() => (dashStore.settings?.domain || '').trim())
 const httpUsesDomain = computed(
-  () => form.type === 'http' && Boolean(serverDomain.value || form.primary_host.trim())
+  () => mode.value === 'single' && form.type === 'http' && Boolean(serverDomain.value || form.primary_host.trim())
 )
+
+const parsedRemoteRange = computed(() => {
+  if (mode.value !== 'range') return null
+  if (!form.remote_range.trim()) return null
+  return parsePortRangeText(form.remote_range)
+})
+
+function parseLocalRangeStart(raw: string, expectedSpan: number): {
+  start: number
+  end: number
+  error?: string
+} {
+  const s = (raw || '').trim()
+  if (!s) {
+    return { start: 0, end: 0, error: '请填写本地端口范围（或起始端口），留空时会自动跟随远程端口' }
+  }
+  const singleMatch = s.match(/^(\d+)$/)
+  if (singleMatch) {
+    const start = Number(singleMatch[1])
+    if (!Number.isInteger(start) || start < 1 || start > 65535) {
+      return { start: 0, end: 0, error: '本地起始端口必须在 1–65535 之间' }
+    }
+    const end = start + Math.max(0, expectedSpan)
+    if (end > 65535) {
+      return { start, end, error: `按 ${expectedSpan + 1} 个端口推算，本地结束端口 ${end} 超过 65535` }
+    }
+    return { start, end }
+  }
+  const rangeMatch = s.match(/^(\d+)\s*[-~～—:]\s*(\d+)$/)
+  if (!rangeMatch) {
+    return { start: 0, end: 0, error: '格式应为「起始-结束」（如 2333-2360）或仅填起始端口（如 2333）' }
+  }
+  const start = Number(rangeMatch[1])
+  const end = Number(rangeMatch[2])
+  if (!Number.isInteger(start) || !Number.isInteger(end) || start < 1 || start > 65535 || end < 1 || end > 65535) {
+    return { start: 0, end: 0, error: '本地端口必须在 1–65535 之间' }
+  }
+  if (end <= start) {
+    return { start, end, error: '本地结束端口必须大于起始端口' }
+  }
+  if (expectedSpan > 0 && end - start !== expectedSpan) {
+    return {
+      start,
+      end,
+      error: `本地端口数量（${end - start + 1} 个）需与远程端口数量（${expectedSpan + 1} 个）一致，建议改为 ${start}-${start + expectedSpan}`,
+    }
+  }
+  if (start + Math.max(0, expectedSpan) > 65535) {
+    return { start, end, error: '本地端口范围超出 65535 上限' }
+  }
+  return { start, end }
+}
+
+const rangeMappingPreview = computed(() => {
+  if (mode.value !== 'range') return ''
+  const rr = parsedRemoteRange.value
+  if (!rr || rr.error) return ''
+  const span = rr.end - rr.start
+  const lr = parseLocalRangeStart(form.local_range, span)
+  if (lr.error) return ''
+  const host = form.local_host.trim() || '127.0.0.1'
+  const hostDisp = host.includes(':') && !host.startsWith('[') ? `[${host}]` : host
+  return `公网 :${rr.start}-${rr.end} → 本地 ${hostDisp}:${lr.start}-${lr.end}（共 ${rr.count} 个端口，1:1 顺序映射）`
+})
+
+function clearLease() {
+  leaseID.value = ''
+  leasedStart.value = null
+  leasedEnd.value = null
+}
+
+function clearConflict() {
+  conflictState.value = null
+}
+
+watch(mode, (next) => {
+  clearLease()
+  clearConflict()
+  for (const k of Object.keys(errors)) delete errors[k]
+  if (next === 'range' && form.type === 'http') {
+    form.type = 'tcp'
+  }
+})
 
 watch(
   () => form.type,
   (next, prev) => {
+    clearConflict()
     if ((next === 'udp') !== (prev === 'udp')) {
-      leaseID.value = ''
-      leasedPort.value = null
+      clearLease()
     }
     if (next === 'http' && serverDomain.value && !form.remote_port) {
       form.remote_port = null
-      leaseID.value = ''
-      leasedPort.value = null
+      clearLease()
     }
   }
 )
@@ -77,25 +183,98 @@ watch(
 watch(
   () => form.remote_port,
   (val) => {
-    if (leaseID.value && val !== leasedPort.value) {
-      leaseID.value = ''
-      leasedPort.value = null
+    clearConflict()
+    if (leaseID.value && val !== leasedStart.value) {
+      clearLease()
     }
   }
 )
 
+watch(
+  () => form.remote_range,
+  (val) => {
+    clearConflict()
+    const parsed = parsePortRangeText(val)
+    if (!parsed.error) {
+      if (
+        leaseID.value &&
+        (parsed.start !== leasedStart.value || parsed.end !== leasedEnd.value)
+      ) {
+        clearLease()
+      }
+      if (!localRangeTouched.value) {
+        form.local_range = `${parsed.start}-${parsed.end}`
+        delete errors.local_range
+      }
+      delete errors.remote_range
+    } else if (!val.trim()) {
+      clearLease()
+      if (!localRangeTouched.value) {
+        form.local_range = ''
+      }
+    } else {
+      clearLease()
+    }
+  }
+)
+
+function handleLocalRangeInput(val: string) {
+  form.local_range = val
+  if (!val.trim()) {
+    localRangeTouched.value = false
+    return
+  }
+  const rr = parsedRemoteRange.value
+  if (rr && !rr.error && val.trim() === `${rr.start}-${rr.end}`) {
+    localRangeTouched.value = false
+    return
+  }
+  localRangeTouched.value = true
+}
+
+function resyncLocalRange() {
+  localRangeTouched.value = false
+  const rr = parsedRemoteRange.value
+  if (rr && !rr.error) {
+    form.local_range = `${rr.start}-${rr.end}`
+    delete errors.local_range
+  }
+}
+
 async function handleAllocatePort() {
   allocating.value = true
+  clearConflict()
   try {
+    const body: Record<string, unknown> = {
+      network: form.type === 'udp' ? 'udp' : 'tcp',
+    }
+    if (mode.value === 'range') {
+      const cnt = Math.min(MAX_PORT_RANGE_SPAN, Math.max(2, Math.floor(form.range_count || 10)))
+      form.range_count = cnt
+      body.count = cnt
+    }
     const res = await apiRequest<AllocateResponse>('/ports/allocate', {
       method: 'POST',
-      body: { network: form.type === 'udp' ? 'udp' : 'tcp' },
+      body,
     })
-    leasedPort.value = res.port
     leaseID.value = res.lease_id
-    form.remote_port = res.port
-    delete errors.remote_port
-    message.success(`已分配空闲端口 ${res.port}`)
+    leasedStart.value = res.port
+    leasedEnd.value = res.port_end && res.port_end > res.port ? res.port_end : res.port
+
+    if (mode.value === 'range') {
+      const end = res.port_end && res.port_end > res.port ? res.port_end : res.port
+      form.remote_range = `${res.port}-${end}`
+      if (!localRangeTouched.value) {
+        form.local_range = `${res.port}-${end}`
+      }
+      delete errors.remote_range
+      delete errors.local_range
+      message.success(`已分配连续空闲端口段 ${res.port}-${end}（共 ${end - res.port + 1} 个）`)
+    } else {
+      form.remote_port = res.port
+      delete errors.remote_port
+      message.success(`已分配空闲端口 ${res.port}`)
+    }
   } catch (err) {
     message.error(err instanceof Error ? err.message : '获取空闲端口失败')
   } finally {
@@ -103,23 +282,57 @@ async function handleAllocatePort() {
   }
 }
 
+function applySuggestedRange() {
+  const c = conflictState.value
+  if (!c || !c.suggestedStart) return
+  if (mode.value === 'range' && c.suggestedEnd && c.suggestedEnd > c.suggestedStart) {
+    form.remote_range = `${c.suggestedStart}-${c.suggestedEnd}`
+    if (!localRangeTouched.value) {
+      form.local_range = `${c.suggestedStart}-${c.suggestedEnd}`
+    }
+    delete errors.remote_range
+    delete errors.local_range
+    message.success(`已切换为空闲端口段 ${c.suggestedStart}-${c.suggestedEnd}，可重新点击创建`)
+  } else {
+    form.remote_port = c.suggestedStart
+    delete errors.remote_port
+    message.success(`已切换为空闲端口 ${c.suggestedStart}，可重新点击创建`)
+  }
+  clearLease()
+  clearConflict()
+}
+
 function validate(): boolean {
   for (const k of Object.keys(errors)) delete errors[k]
 
   if (!form.name.trim()) {
-    errors.name = '请填写隧道名称（如 web、ssh）'
+    errors.name = '请填写隧道名称（如 web、ssh、game）'
   }
   if (!form.local_host.trim()) {
     errors.local_host = '请填写本地地址（如 127.0.0.1）'
   }
-  if (!form.local_port || form.local_port < 1 || form.local_port > 65535) {
-    errors.local_port = '请填写 1–65535 之间的本地端口'
-  }
-  if (form.type !== 'http' && (!form.remote_port || form.remote_port < 1 || form.remote_port > 65535)) {
-    errors.remote_port = '请填写远程端口，或点击「获取空闲端口」自动分配'
-  }
-  if (form.type === 'http' && !httpUsesDomain.value && (!form.remote_port || form.remote_port < 1)) {
-    errors.remote_port = '未配置域名时请填写远程端口，或点击「获取空闲端口」'
+
+  if (mode.value === 'single') {
+    if (!form.local_port || form.local_port < 1 || form.local_port > 65535) {
+      errors.local_port = '请填写 1–65535 之间的本地端口'
+    }
+    if (form.type !== 'http' && (!form.remote_port || form.remote_port < 1 || form.remote_port > 65535)) {
+      errors.remote_port = '请填写远程端口，或点击「获取空闲端口」自动分配'
+    }
+    if (form.type === 'http' && !httpUsesDomain.value && (!form.remote_port || form.remote_port < 1)) {
+      errors.remote_port = '未配置域名时请填写远程端口，或点击「获取空闲端口」'
+    }
+  } else {
+    const rr = parsePortRangeText(form.remote_range)
+    if (rr.error) {
+      errors.remote_range = rr.error
+    } else {
+      const span = rr.end - rr.start
+      const lr = parseLocalRangeStart(form.local_range || `${rr.start}-${rr.end}`, span)
+      if (lr.error) {
+        errors.local_range = lr.error
+      }
+    }
   }
 
   const firstKey = Object.keys(errors)[0]
@@ -131,13 +344,42 @@ function validate(): boolean {
   return true
 }
 
+function formatLocalHostPort(hostRaw: string, port: number): string {
+  const host = hostRaw.trim().replace(/^\[|\]$/g, '')
+  return host.includes(':') ? `[${host}]:${port}` : `${host}:${port}`
+}
+
 async function handleSubmit() {
   if (!validate()) return
   submitting.value = true
+  clearConflict()
   try {
     const hosts: string[] = []
-    if (form.type === 'http' && form.primary_host.trim()) {
+    if (mode.value === 'single' && form.type === 'http' && form.primary_host.trim()) {
       hosts.push(form.primary_host.trim())
+    }
+
+    let remotePort = 0
+    let remotePortEnd = 0
+    let localAddr = ''
+    let useLease: string | undefined
+
+    if (mode.value === 'range') {
+      const rr = parsePortRangeText(form.remote_range)
+      const span = rr.end - rr.start
+      const lr = parseLocalRangeStart(form.local_range || `${rr.start}-${rr.end}`, span)
+      remotePort = rr.start
+      remotePortEnd = rr.end
+      localAddr = formatLocalHostPort(form.local_host, lr.start)
+      if (leaseID.value && rr.start === leasedStart.value && rr.end === leasedEnd.value) {
+        useLease = leaseID.value
+      }
+    } else {
+      remotePort = form.remote_port && form.remote_port > 0 ? form.remote_port : 0
+      localAddr = formatLocalHostPort(form.local_host, form.local_port as number)
+      if (leaseID.value && remotePort === leasedStart.value && leasedEnd.value === leasedStart.value) {
+        useLease = leaseID.value
+      }
     }
 
     const res = await apiRequest<{ tunnel: Tunnel }>('/tunnels', {
@@ -146,23 +388,34 @@ async function handleSubmit() {
         name: form.name.trim(),
         node_id: '',
         type: form.type,
-        local: `${form.local_host.trim()}:${form.local_port}`,
-        remote_port: form.remote_port && form.remote_port > 0 ? form.remote_port : 0,
+        local: localAddr,
+        remote_port: remotePort,
+        remote_port_end: remotePortEnd > remotePort ? remotePortEnd : 0,
         hosts,
         bandwidth_kb: form.bandwidth_kb || 0,
         quota_mb: form.quota_mb || 0,
         enabled: true,
-        lease_id: leaseID.value && form.remote_port === leasedPort.value ? leaseID.value : undefined,
+        lease_id: useLease,
       },
     })
 
     createdTunnel.value = res.tunnel
-    leaseID.value = ''
-    leasedPort.value = null
+    clearLease()
+    clearConflict()
     message.success(`隧道「${res.tunnel.name}」创建完成`)
     void dashStore.fetchDashboard(true)
   } catch (err) {
-    message.error(err instanceof Error ? err.message : '创建隧道失败')
+    if (err instanceof APIError && err.conflicts && err.conflicts.length > 0) {
+      conflictState.value = {
+        message: err.message,
+        conflicts: err.conflicts,
+        suggestedStart: err.suggestedStart,
+        suggestedEnd: err.suggestedEnd,
+      }
+      message.error(err.message)
+    } else {
+      message.error(err instanceof Error ? err.message : '创建隧道失败')
+    }
   } finally {
     submitting.value = false
   }
@@ -173,176 +426,367 @@ function resetForAnother() {
   form.name = ''
   form.local_host = ''
   form.local_port = null
+  form.local_range = ''
   form.remote_port = null
+  form.remote_range = ''
   form.primary_host = ''
   form.bandwidth_kb = null
   form.quota_mb = null
-  leaseID.value = ''
-  leasedPort.value = null
+  localRangeTouched.value = false
+  clearLease()
+  clearConflict()
 }
 </script>
 
 <template>
   <div class="create-wrap">
     <Transition name="nfr-page" mode="out-in">
-      <!-- Step 4: Clean Result Card -->
+      <!-- Result Card -->
       <section v-if="createdTunnel" key="result" class="nfr-card result-card">
-      <NResult
-        status="success"
-        title="隧道创建完成"
-        :description="`将启动配置填入客户端并运行后，外部即可访问「${createdTunnel.name}」`"
-      >
-        <template #icon>
-          <NIcon :size="44" color="var(--nfr-online-text)"><CheckmarkCircleOutline /></NIcon>
-        </template>
-
-        <div class="result-addr-box">
-          <div class="result-addr nfr-mono nfr-break">{{ tunnelPublicAddress(createdTunnel) }}</div>
-          <div class="result-local nfr-mono">本地服务：{{ createdTunnel.local }}</div>
-        </div>
-
-        <template #footer>
-          <NSpace justify="center" :wrap="true" :size="10">
-            <NButton type="primary" class="nfr-touch-btn" @click="configModalOpen = true">
-              <template #icon><NIcon><DocumentTextOutline /></NIcon></template>
-              生成启动配置
-            </NButton>
-            <NButton secondary class="nfr-touch-btn" @click="router.push({ name: 'tunnels' })">
-              前往隧道管理
-            </NButton>
-            <NButton quaternary class="nfr-touch-btn" @click="resetForAnother">
-              <template #icon><NIcon><RefreshOutline /></NIcon></template>
-              继续创建
-            </NButton>
-          </NSpace>
-        </template>
-      </NResult>
-    </section>
-
-    <!-- Steps 1–3: Clean Single-Column Form -->
-    <section v-else key="form" class="nfr-card form-card">
-      <div class="form-head">
-        <h2 class="nfr-page-title">创建隧道</h2>
-        <p class="nfr-page-subtitle">带 * 为必填，创建后在隧道管理中生成启动配置给客户端运行</p>
-      </div>
-
-      <NForm label-placement="top" @submit.prevent="handleSubmit">
-        <NFormItem
-          label="隧道名称 *"
-          :validation-status="errors.name ? 'error' : undefined"
-          :feedback="errors.name"
-          data-field="name"
+        <NResult
+          status="success"
+          title="隧道创建完成"
+          :description="`将启动配置填入客户端并运行后，外部即可访问「${createdTunnel.name}」`"
         >
-          <NInput
-            v-model:value="form.name"
-            placeholder="便于区分用途（如 web、ssh）"
-            clearable
-          />
-        </NFormItem>
+          <template #icon>
+            <NIcon :size="44" color="var(--nfr-online-text)"><CheckmarkCircleOutline /></NIcon>
+          </template>
 
-        <div class="local-grid">
-          <NFormItem
-            label="本地地址 *"
-            :validation-status="errors.local_host ? 'error' : undefined"
-            :feedback="errors.local_host"
-            data-field="local_host"
-          >
-            <NInput v-model:value="form.local_host" placeholder="如 127.0.0.1" clearable />
-          </NFormItem>
-
-          <NFormItem
-            label="本地端口 *"
-            :validation-status="errors.local_port ? 'error' : undefined"
-            :feedback="errors.local_port"
-            data-field="local_port"
-          >
-            <NInputNumber
-              v-model:value="form.local_port"
-              :min="1"
-              :max="65535"
-              placeholder="如 8080"
-              class="full-w"
-            />
-          </NFormItem>
-        </div>
-
-        <NFormItem label="协议类型 *" data-field="type">
-          <NRadioGroup v-model:value="form.type" size="medium" class="proto-group">
-            <NRadioButton value="tcp">TCP</NRadioButton>
-            <NRadioButton value="http">HTTP</NRadioButton>
-            <NRadioButton value="udp">UDP</NRadioButton>
-          </NRadioGroup>
-        </NFormItem>
-
-        <NFormItem v-if="form.type === 'http'" label="绑定域名（选填）">
-          <NInput
-            v-model:value="form.primary_host"
-            :placeholder="serverDomain ? `留空自动分配 *.${serverDomain}` : '如 app.example.com（也可留空走端口）'"
-            clearable
-          />
-        </NFormItem>
-
-        <NFormItem
-          :label="form.type === 'http' && httpUsesDomain ? '远程端口（选填）' : '远程端口 *'"
-          :validation-status="errors.remote_port ? 'error' : undefined"
-          :feedback="errors.remote_port"
-          data-field="remote_port"
-        >
-          <div class="remote-port-row">
-            <NInputNumber
-              v-model:value="form.remote_port"
-              :min="1"
-              :max="65535"
-              placeholder="如 20001"
-              class="port-stepper"
-            />
-            <NButton
-              secondary
-              class="nfr-touch-btn alloc-btn"
-              :loading="allocating"
-              @click="handleAllocatePort"
-            >
-              获取空闲端口
-            </NButton>
+          <div class="result-addr-box">
+            <div class="result-addr nfr-mono nfr-break">{{ tunnelPublicAddress(createdTunnel) }}</div>
+            <div class="result-local nfr-mono">
+              本地服务：{{ tunnelLocalDisplay(createdTunnel) }}
+              <NTag
+                v-if="isPortRangeTunnel(createdTunnel)"
+                size="tiny"
+                :bordered="false"
+                type="info"
+                class="result-span-tag"
+              >
+                共 {{ tunnelPortCount(createdTunnel) }} 端口
+              </NTag>
+            </div>
           </div>
-        </NFormItem>
 
-        <NCollapse class="adv-collapse">
-          <NCollapseItem title="高级配置（可选）" name="adv">
-            <NAlert type="warning" :bordered="false" class="adv-warn">
-              <template #icon><NIcon><WarningOutline /></NIcon></template>
-              该区域仅推荐技术用户修改，配置错误会导致隧道无法启动。
-            </NAlert>
+          <template #footer>
+            <NSpace justify="center" :wrap="true" :size="10">
+              <NButton type="primary" class="nfr-touch-btn" @click="configModalOpen = true">
+                <template #icon><NIcon><DocumentTextOutline /></NIcon></template>
+                生成启动配置
+              </NButton>
+              <NButton secondary class="nfr-touch-btn" @click="router.push({ name: 'tunnels' })">
+                前往隧道管理
+              </NButton>
+              <NButton quaternary class="nfr-touch-btn" @click="resetForAnother">
+                <template #icon><NIcon><RefreshOutline /></NIcon></template>
+                继续创建
+              </NButton>
+            </NSpace>
+          </template>
+        </NResult>
+      </section>
 
-            <NFormItem label="传输协议">
-              <div class="transport-box">
-                <NTag :bordered="false" size="small">TCP（TLS 1.3 + yamux，当前生效）</NTag>
-                <span class="transport-note">QUIC 传输为后续规划功能，当前暂不提供切换</span>
+      <!-- Creation Form -->
+      <section v-else key="form" class="nfr-card form-card">
+        <div class="form-head">
+          <h2 class="nfr-page-title">创建隧道</h2>
+          <p class="nfr-page-subtitle">带 * 为必填，创建后在隧道管理中生成启动配置给客户端运行</p>
+        </div>
+
+        <!-- Distinct Mode Switcher: Single Port vs Port Range -->
+        <div class="mode-switcher" role="tablist" aria-label="穿透模式选择">
+          <button
+            type="button"
+            role="tab"
+            :aria-selected="mode === 'single'"
+            class="mode-tab"
+            :class="{ active: mode === 'single' }"
+            @click="mode = 'single'"
+          >
+            <NIcon :size="18"><LinkOutline /></NIcon>
+            <div class="mode-tab-text">
+              <span class="mode-tab-title">普通单端口穿透</span>
+              <span class="mode-tab-desc">TCP / HTTP / UDP 单端口或域名</span>
+            </div>
+          </button>
+
+          <button
+            type="button"
+            role="tab"
+            :aria-selected="mode === 'range'"
+            class="mode-tab"
+            :class="{ active: mode === 'range' }"
+            @click="mode = 'range'"
+          >
+            <NIcon :size="18"><LayersOutline /></NIcon>
+            <div class="mode-tab-text">
+              <span class="mode-tab-title">端口范围穿透</span>
+              <span class="mode-tab-desc">TCP / UDP 连续段 · 上限 {{ MAX_PORT_RANGE_SPAN }} 端口</span>
+            </div>
+          </button>
+        </div>
+
+        <NForm label-placement="top" @submit.prevent="handleSubmit">
+          <NFormItem
+            label="隧道名称 *"
+            :validation-status="errors.name ? 'error' : undefined"
+            :feedback="errors.name"
+            data-field="name"
+          >
+            <NInput
+              v-model:value="form.name"
+              :placeholder="mode === 'range' ? '便于区分用途（如 game-tcp、webrtc-udp）' : '便于区分用途（如 web、ssh）'"
+              clearable
+            />
+          </NFormItem>
+
+          <NFormItem label="协议类型 *" data-field="type">
+            <div class="proto-wrap">
+              <NRadioGroup v-model:value="form.type" size="medium" class="proto-group">
+                <NRadioButton value="tcp">TCP</NRadioButton>
+                <NRadioButton v-if="mode === 'single'" value="http">HTTP</NRadioButton>
+                <NRadioButton value="udp">UDP</NRadioButton>
+              </NRadioGroup>
+              <span v-if="mode === 'range'" class="field-hint">
+                端口范围穿透按协议分开创建；若需同时穿透 TCP 和 UDP，请分别创建一条隧道。
+              </span>
+            </div>
+          </NFormItem>
+
+          <!-- SINGLE PORT MODE FIELDS -->
+          <template v-if="mode === 'single'">
+            <div class="local-grid">
+              <NFormItem
+                label="本地地址 *"
+                :validation-status="errors.local_host ? 'error' : undefined"
+                :feedback="errors.local_host"
+                data-field="local_host"
+              >
+                <NInput v-model:value="form.local_host" placeholder="如 127.0.0.1" clearable />
+              </NFormItem>
+
+              <NFormItem
+                label="本地端口 *"
+                :validation-status="errors.local_port ? 'error' : undefined"
+                :feedback="errors.local_port"
+                data-field="local_port"
+              >
+                <NInputNumber
+                  v-model:value="form.local_port"
+                  :min="1"
+                  :max="65535"
+                  placeholder="如 8080"
+                  class="full-w"
+                />
+              </NFormItem>
+            </div>
+
+            <NFormItem v-if="form.type === 'http'" label="绑定域名（选填）">
+              <NInput
+                v-model:value="form.primary_host"
+                :placeholder="serverDomain ? `留空自动分配 *.${serverDomain}` : '如 app.example.com（也可留空走端口）'"
+                clearable
+              />
+            </NFormItem>
+
+            <NFormItem
+              :label="form.type === 'http' && httpUsesDomain ? '远程端口（选填）' : '远程端口 *'"
+              :validation-status="errors.remote_port ? 'error' : undefined"
+              :feedback="errors.remote_port"
+              data-field="remote_port"
+            >
+              <div class="remote-port-row">
+                <NInputNumber
+                  v-model:value="form.remote_port"
+                  :min="1"
+                  :max="65535"
+                  placeholder="如 20001"
+                  class="port-stepper"
+                />
+                <NButton
+                  secondary
+                  class="nfr-touch-btn alloc-btn"
+                  :loading="allocating"
+                  @click="handleAllocatePort"
+                >
+                  获取空闲端口
+                </NButton>
+              </div>
+            </NFormItem>
+          </template>
+
+          <!-- PORT RANGE MODE FIELDS -->
+          <template v-else>
+            <NFormItem
+              label="远程端口范围 *"
+              :validation-status="errors.remote_range ? 'error' : undefined"
+              :feedback="errors.remote_range"
+              data-field="remote_range"
+            >
+              <div class="range-input-stack">
+                <div class="remote-port-row">
+                  <NInput
+                    v-model:value="form.remote_range"
+                    placeholder="手动填写，如 2333-2360（上限 100 端口）"
+                    clearable
+                    class="port-stepper nfr-mono"
+                  />
+                  <div class="range-alloc-group">
+                    <NInputNumber
+                      v-model:value="form.range_count"
+                      :min="2"
+                      :max="MAX_PORT_RANGE_SPAN"
+                      :show-button="false"
+                      aria-label="获取端口数量"
+                      class="range-count-input"
+                    >
+                      <template #suffix>个</template>
+                    </NInputNumber>
+                    <NButton
+                      secondary
+                      class="nfr-touch-btn alloc-btn"
+                      :loading="allocating"
+                      @click="handleAllocatePort"
+                    >
+                      获取空闲端口段
+                    </NButton>
+                  </div>
+                </div>
+                <div class="range-meta-row">
+                  <NTag
+                    v-if="parsedRemoteRange && !parsedRemoteRange.error"
+                    size="small"
+                    :bordered="false"
+                    type="info"
+                    class="nfr-mono"
+                  >
+                    共 {{ parsedRemoteRange.count }} / {{ MAX_PORT_RANGE_SPAN }} 个端口
+                  </NTag>
+                  <span v-else class="field-hint">
+                    支持手动填写（如 2333-2360），或选择数量后手动点击「获取空闲端口段」
+                  </span>
+                </div>
               </div>
             </NFormItem>
 
             <div class="local-grid">
-              <NFormItem label="带宽限速（KB/s，留空不限）">
-                <NInputNumber v-model:value="form.bandwidth_kb" :min="0" placeholder="留空不限速" class="full-w" />
+              <NFormItem
+                label="本地地址 *"
+                :validation-status="errors.local_host ? 'error' : undefined"
+                :feedback="errors.local_host"
+                data-field="local_host"
+              >
+                <NInput v-model:value="form.local_host" placeholder="如 127.0.0.1" clearable />
               </NFormItem>
-              <NFormItem label="月流量配额（MB，留空不限）">
-                <NInputNumber v-model:value="form.quota_mb" :min="0" placeholder="留空不限额" class="full-w" />
+
+              <NFormItem
+                :validation-status="errors.local_range ? 'error' : undefined"
+                :feedback="errors.local_range"
+                data-field="local_range"
+              >
+                <template #label>
+                  <div class="local-range-label">
+                    <span>本地端口范围 *</span>
+                    <span v-if="!localRangeTouched && form.local_range" class="sync-pill">已自动匹配</span>
+                    <button
+                      v-else-if="localRangeTouched && parsedRemoteRange && !parsedRemoteRange.error"
+                      type="button"
+                      class="resync-btn"
+                      @click="resyncLocalRange"
+                    >
+                      恢复同端口匹配
+                    </button>
+                  </div>
+                </template>
+                <NInput
+                  :value="form.local_range"
+                  placeholder="自动匹配远程，如 2333-2360"
+                  clearable
+                  class="nfr-mono"
+                  @update:value="handleLocalRangeInput"
+                />
               </NFormItem>
             </div>
-          </NCollapseItem>
-        </NCollapse>
 
-        <NButton
-          type="primary"
-          size="large"
-          block
-          attr-type="submit"
-          class="nfr-touch-btn submit-btn"
-          :loading="submitting"
-        >
-          创建隧道
-        </NButton>
-      </NForm>
+            <div v-if="rangeMappingPreview" class="mapping-preview nfr-mono">
+              <NIcon :size="15"><SwapHorizontalOutline /></NIcon>
+              <span class="nfr-break">{{ rangeMappingPreview }}</span>
+            </div>
+          </template>
+
+          <!-- Conflict Alert with 1-Click Clean Range Replacement -->
+          <NAlert
+            v-if="conflictState"
+            type="error"
+            :bordered="false"
+            class="conflict-alert"
+            title="端口冲突，无法创建"
+          >
+            <div class="conflict-body">
+              <div class="conflict-summary">{{ conflictState.message }}</div>
+              <ul class="conflict-list">
+                <li
+                  v-for="item in conflictState.conflicts.slice(0, 6)"
+                  :key="item.port"
+                  class="conflict-item nfr-mono"
+                >
+                  <span class="conflict-port">:{{ item.port }}</span>
+                  <span class="conflict-reason">{{ item.reason }}</span>
+                </li>
+                <li v-if="conflictState.conflicts.length > 6" class="conflict-more">
+                  … 其余 {{ conflictState.conflicts.length - 6 }} 个冲突端口已省略
+                </li>
+              </ul>
+              <div v-if="conflictState.suggestedStart" class="conflict-actions">
+                <NButton size="small" type="primary" @click="applySuggestedRange">
+                  一键改用空闲{{ conflictState.suggestedEnd && conflictState.suggestedEnd > conflictState.suggestedStart
+                    ? `段 ${conflictState.suggestedStart}-${conflictState.suggestedEnd}`
+                    : `端口 ${conflictState.suggestedStart}` }}
+                </NButton>
+              </div>
+            </div>
+          </NAlert>
+
+          <NCollapse class="adv-collapse">
+            <NCollapseItem title="高级配置（可选）" name="adv">
+              <NAlert type="warning" :bordered="false" class="adv-warn">
+                <template #icon><NIcon><WarningOutline /></NIcon></template>
+                该区域仅推荐技术用户修改，配置错误会导致隧道无法启动。
+              </NAlert>
+
+              <NFormItem label="传输协议">
+                <div class="transport-box">
+                  <NTag :bordered="false" size="small" type="success">
+                    QUIC（UDP，支持原生 Datagram）· 自动降级 TLS 1.3 + TCP
+                  </NTag>
+                  <span class="transport-note">
+                    客户端默认优先建立 QUIC 通道，UDP 受限时自动无感回落至 TLS 1.3 + TCP (yamux)
+                  </span>
+                </div>
+              </NFormItem>
+
+              <div class="local-grid">
+                <NFormItem label="带宽限速（KB/s，留空不限）">
+                  <NInputNumber v-model:value="form.bandwidth_kb" :min="0" placeholder="留空不限速" class="full-w" />
+                </NFormItem>
+                <NFormItem label="月流量配额（MB，留空不限）">
+                  <NInputNumber v-model:value="form.quota_mb" :min="0" placeholder="留空不限额" class="full-w" />
+                </NFormItem>
+              </div>
+            </NCollapseItem>
+          </NCollapse>
+
+          <NButton
+            type="primary"
+            size="large"
+            block
+            attr-type="submit"
+            class="nfr-touch-btn submit-btn"
+            :loading="submitting"
+          >
+            {{ mode === 'range' ? '创建端口范围隧道' : '创建隧道' }}
+          </NButton>
+        </NForm>
       </section>
     </Transition>
 
@@ -352,13 +796,74 @@ function resetForAnother() {
 
 <style scoped>
 .create-wrap {
-  max-width: 560px;
+  max-width: 580px;
   margin: 0 auto;
   width: 100%;
 }
 
 .form-head {
+  margin-bottom: 14px;
+}
+
+.mode-switcher {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  padding: 5px;
   margin-bottom: 18px;
+  border-radius: 10px;
+  border: 1px solid var(--nfr-border);
+  background: var(--nfr-subtle);
+}
+
+.mode-tab {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--nfr-text-secondary);
+  cursor: pointer;
+  text-align: left;
+  transition: background-color 0.18s ease, border-color 0.18s ease, color 0.18s ease, box-shadow 0.18s ease;
+}
+
+.mode-tab:hover {
+  color: var(--nfr-text);
+  background: color-mix(in srgb, var(--nfr-card) 60%, transparent);
+}
+
+.mode-tab.active {
+  background: var(--nfr-card);
+  color: var(--nfr-primary);
+  border-color: color-mix(in srgb, var(--nfr-primary) 34%, var(--nfr-border));
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.06);
+}
+
+.mode-tab-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.mode-tab-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--nfr-text);
+  line-height: 1.3;
+}
+
+.mode-tab.active .mode-tab-title {
+  color: var(--nfr-primary);
+}
+
+.mode-tab-desc {
+  font-size: 11.5px;
+  color: var(--nfr-text-secondary);
+  line-height: 1.3;
 }
 
 .local-grid {
@@ -368,6 +873,13 @@ function resetForAnother() {
 }
 
 .full-w {
+  width: 100%;
+}
+
+.proto-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
   width: 100%;
 }
 
@@ -381,6 +893,19 @@ function resetForAnother() {
   text-align: center;
 }
 
+.field-hint {
+  font-size: 12px;
+  color: var(--nfr-text-secondary);
+  line-height: 1.45;
+}
+
+.range-input-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+}
+
 .remote-port-row {
   display: flex;
   gap: 8px;
@@ -388,13 +913,121 @@ function resetForAnother() {
   align-items: center;
 }
 
+.range-alloc-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.range-count-input {
+  width: 78px;
+}
+
+.range-meta-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 22px;
+}
+
 .port-stepper {
   flex: 1;
+  min-width: 0;
 }
 
 .alloc-btn {
   flex-shrink: 0;
   white-space: nowrap;
+}
+
+.local-range-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.sync-pill {
+  font-size: 11px;
+  font-weight: 500;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--nfr-online-bg);
+  color: var(--nfr-online-text);
+}
+
+.resync-btn {
+  border: none;
+  background: none;
+  padding: 0;
+  font-size: 11.5px;
+  color: var(--nfr-primary);
+  cursor: pointer;
+}
+
+.resync-btn:hover {
+  text-decoration: underline;
+}
+
+.mapping-preview {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: -6px 0 16px;
+  padding: 9px 12px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--nfr-primary) 24%, var(--nfr-border));
+  background: color-mix(in srgb, var(--nfr-primary) 6%, var(--nfr-subtle));
+  color: var(--nfr-text);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.conflict-alert {
+  margin-bottom: 14px;
+}
+
+.conflict-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.conflict-summary {
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.conflict-list {
+  margin: 0;
+  padding-left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 12px;
+}
+
+.conflict-item {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.conflict-port {
+  font-weight: 600;
+}
+
+.conflict-reason {
+  color: var(--nfr-text-secondary);
+}
+
+.conflict-more {
+  font-size: 12px;
+  color: var(--nfr-text-secondary);
+}
+
+.conflict-actions {
+  padding-top: 2px;
 }
 
 .adv-collapse {
@@ -446,9 +1079,22 @@ function resetForAnother() {
   margin-top: 4px;
   font-size: 12.5px;
   color: var(--nfr-text-secondary);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  justify-content: center;
 }
 
-@media (max-width: 480px) {
+.result-span-tag {
+  vertical-align: middle;
+}
+
+@media (max-width: 520px) {
+  .mode-switcher {
+    grid-template-columns: 1fr;
+  }
+
   .local-grid {
     grid-template-columns: 1fr;
     gap: 0;
@@ -457,6 +1103,14 @@ function resetForAnother() {
   .remote-port-row {
     flex-direction: column;
     align-items: stretch;
+  }
+
+  .range-alloc-group {
+    width: 100%;
+  }
+
+  .range-alloc-group .alloc-btn {
+    flex: 1;
   }
 
   .alloc-btn {

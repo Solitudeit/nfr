@@ -70,15 +70,20 @@ func (s *Server) reconcile() {
 		if t.RemotePort <= 0 {
 			continue
 		}
-		// TCP tunnels always own a port; HTTP tunnels can own one too, which is
-		// how http://<server-ip>:<port>/ works without any hostname.
+		// TCP tunnels always own port(s); HTTP tunnels can own a single port;
+		// UDP tunnels listen in their own independent port space.
+		endPort := t.PortEnd()
 		if t.Type == store.TunnelUDP {
-			udpDesired[t.RemotePort] = t
-			rt.udpByPort[t.RemotePort] = t
+			for p := t.RemotePort; p <= endPort; p++ {
+				udpDesired[p] = t
+				rt.udpByPort[p] = t
+			}
 			continue
 		}
-		desired[t.RemotePort] = t
-		rt.tcpByPort[t.RemotePort] = t
+		for p := t.RemotePort; p <= endPort; p++ {
+			desired[p] = t
+			rt.tcpByPort[p] = t
+		}
 	}
 	s.routes.Store(rt)
 
@@ -118,13 +123,16 @@ func (s *Server) reconcile() {
 	s.closeActiveConnsForInactive(activeIDs)
 
 	lc := transport.ListenConfig()
+	failedByTunnel := make(map[string][]int)
 	for _, port := range open {
+		t := desired[port]
 		ln, err := lc.Listen(context.Background(), "tcp", fmt.Sprintf(":%d", port))
 		if err != nil {
-			s.lg.Warn("cannot open public port", "port", port, "err", err)
+			s.lg.Warn("cannot open public port", "port", port, "tunnel", t.Name, "err", err)
+			failedByTunnel[t.ID] = append(failedByTunnel[t.ID], port)
 			continue
 		}
-		typ := desired[port].Type
+		typ := t.Type
 		pl := &portListener{ln: ln, typ: typ}
 		if typ == store.TunnelHTTP {
 			pl.httpSrv = s.newHTTPPortServer(port)
@@ -141,12 +149,14 @@ func (s *Server) reconcile() {
 			}
 			s.servePort(port, pl.ln)
 		}(port, pl)
-		s.lg.Info("public port open", "port", port, "tunnel", desired[port].Name)
+		s.lg.Info("public port open", "port", port, "tunnel", t.Name)
 	}
 	for _, port := range openUDP {
+		t := udpDesired[port]
 		conn, err := net.ListenUDP("udp", &net.UDPAddr{Port: port})
 		if err != nil {
-			s.lg.Warn("cannot open public udp port", "port", port, "err", err)
+			s.lg.Warn("cannot open public udp port", "port", port, "tunnel", t.Name, "err", err)
+			failedByTunnel[t.ID] = append(failedByTunnel[t.ID], port)
 			continue
 		}
 		transport.TuneUDPConn(conn)
@@ -157,9 +167,26 @@ func (s *Server) reconcile() {
 		go func(port int, conn *net.UDPConn, t store.Tunnel) {
 			defer s.wg.Done()
 			s.serveUDPPort(port, conn, t)
-		}(port, conn, udpDesired[port])
-		s.lg.Info("public udp port open", "port", port, "tunnel", udpDesired[port].Name)
+		}(port, conn, t)
+		s.lg.Info("public udp port open", "port", port, "tunnel", t.Name)
 	}
+
+	// Keep failedPorts accurate across reconciles (retains previously failed ports
+	// that are still desired and still unbound, drops resolved or disabled ones).
+	s.mu.Lock()
+	nextFailed := make(map[string][]int, len(failedByTunnel))
+	for port, t := range desired {
+		if _, ok := s.listeners[port]; !ok {
+			nextFailed[t.ID] = append(nextFailed[t.ID], port)
+		}
+	}
+	for port, t := range udpDesired {
+		if _, ok := s.udpListeners[port]; !ok {
+			nextFailed[t.ID] = append(nextFailed[t.ID], port)
+		}
+	}
+	s.failedPorts = nextFailed
+	s.mu.Unlock()
 }
 
 func (s *Server) servePort(port int, ln net.Listener) {
@@ -230,7 +257,7 @@ func (s *Server) tunnelByPort(port int) (store.Tunnel, bool, string) {
 	)
 	_ = s.st.View(func(st *store.State) error {
 		for _, t := range st.Tunnels {
-			if (t.Type == store.TunnelTCP || t.Type == store.TunnelHTTP) && t.RemotePort == port {
+			if (t.Type == store.TunnelTCP || t.Type == store.TunnelHTTP) && t.ContainsPort(port) {
 				out, okf, node = t, true, t.NodeID
 				return nil
 			}
@@ -321,7 +348,11 @@ func (s *Server) handleTCP(c net.Conn, port int) {
 	ctr.Active.Add(1)
 	defer ctr.Active.Add(-1)
 
-	stream, err := s.openStream(t.NodeID, &proto.StreamHeader{Tunnel: t.ID, Remote: c.RemoteAddr().String()})
+	stream, err := s.openStream(t.NodeID, &proto.StreamHeader{
+		Tunnel: t.ID,
+		Remote: c.RemoteAddr().String(),
+		Port:   t.LocalPortFor(port),
+	})
 	if err != nil {
 		ctr.Errs.Add(1)
 		s.lg.Debug("tunnel offline", "tunnel", t.Name, "err", err)

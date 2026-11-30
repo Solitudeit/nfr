@@ -1,7 +1,9 @@
 package server
 
 import (
+	"bytes"
 	"context"
+	"fmt"
 	"io"
 	"net"
 	"strconv"
@@ -324,5 +326,333 @@ func TestKernelInterruptibleLimiterAndFastQuotaWatchdog(t *testing.T) {
 	tun, ok := snap.TunnelByID("t-quota")
 	if !ok || tun.Enabled || !tun.QuotaPaused {
 		t.Fatalf("expected QuotaPaused=true Enabled=false after checkQuotaFast, got %+v", tun)
+	}
+}
+
+func startTestServerLive(t *testing.T) (*Server, string, func()) {
+	t.Helper()
+	s, _ := newTestServer(t, func(c *config.Server) {
+		c.ControlListen = "127.0.0.1:0"
+		c.PortRange = [2]int{20000, 60000}
+	})
+	_ = s.st.Update(func(st *store.State) error {
+		st.Settings.PortRange = [2]int{20000, 60000}
+		return nil
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	runDone := make(chan error, 1)
+	go func() { runDone <- s.Run(ctx) }()
+
+	var ctlAddr string
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		s.mu.Lock()
+		if s.ctlLn != nil {
+			ctlAddr = s.ctlLn.Addr().String()
+		}
+		s.mu.Unlock()
+		if ctlAddr != "" {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if ctlAddr == "" {
+		cancel()
+		<-runDone
+		t.Fatal("control listener did not start")
+	}
+	return s, ctlAddr, func() {
+		cancel()
+		<-runDone
+	}
+}
+
+func TestKernelQUICDatagramAndTCPFallback(t *testing.T) {
+	// Local UDP echo server.
+	echoPC, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen udp echo: %v", err)
+	}
+	defer echoPC.Close()
+	go func() {
+		buf := make([]byte, 4096)
+		for {
+			n, addr, err := echoPC.ReadFrom(buf)
+			if err != nil {
+				return
+			}
+			_, _ = echoPC.WriteTo(buf[:n], addr)
+		}
+	}()
+
+	s, ctlAddr, stopSrv := startTestServerLive(t)
+	defer stopSrv()
+
+	alloc, err := s.AllocatePort("", "udp")
+	if err != nil {
+		t.Fatalf("AllocatePort udp: %v", err)
+	}
+	en := true
+	tun, err := s.CreateStandaloneTunnel(api.TunnelRequest{
+		Name:       "quic-udp-echo",
+		Type:       store.TunnelUDP,
+		Local:      echoPC.LocalAddr().String(),
+		RemotePort: alloc.Port,
+		LeaseID:    alloc.LeaseID,
+		Enabled:    &en,
+	})
+	if err != nil {
+		t.Fatalf("CreateStandaloneTunnel: %v", err)
+	}
+
+	runMode := func(mode, wantTransport string) {
+		ag := agent.New(agent.Options{
+			Addr:      ctlAddr,
+			AuthToken: s.AuthToken(),
+			Name:      "t-" + tun.ID,
+			Pin:       s.Pin(),
+			Transport: mode,
+			Logger:    log.New("error", ""),
+		})
+		agCtx, agCancel := context.WithCancel(context.Background())
+		agDone := make(chan struct{})
+		go func() {
+			defer close(agDone)
+			ag.Run(agCtx)
+		}()
+		defer func() {
+			agCancel()
+			<-agDone
+		}()
+
+		deadline := time.Now().Add(5 * time.Second)
+		gotTransport := ""
+		for time.Now().Before(deadline) {
+			tuns := s.Tunnels()
+			if len(tuns) == 1 && tuns[0].Online && tuns[0].Transport == wantTransport {
+				gotTransport = tuns[0].Transport
+				break
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		if gotTransport != wantTransport {
+			t.Fatalf("mode=%s: expected tunnel transport=%q, got tunnels=%+v", mode, wantTransport, s.Tunnels())
+		}
+
+		pubConn, err := net.DialTimeout("udp", net.JoinHostPort("127.0.0.1", strconv.Itoa(alloc.Port)), 2*time.Second)
+		if err != nil {
+			t.Fatalf("dial udp %d: %v", alloc.Port, err)
+		}
+		defer pubConn.Close()
+
+		// 1. Small packet -> QUIC native RFC 9221 datagram (in quic mode) or yamux stream (in tcp mode).
+		small := []byte("hello-" + mode)
+		if _, err := pubConn.Write(small); err != nil {
+			t.Fatalf("write small (%s): %v", mode, err)
+		}
+		rbuf := make([]byte, 4096)
+		_ = pubConn.SetReadDeadline(time.Now().Add(3 * time.Second))
+		n, err := pubConn.Read(rbuf)
+		if err != nil || !bytes.Equal(rbuf[:n], small) {
+			t.Fatalf("mode=%s small udp echo = (%q, %v), want %q", mode, rbuf[:n], err, small)
+		}
+
+		// 2. Jumbo packet (1800B > 1150B datagram threshold) -> reliable stream fallback.
+		jumbo := bytes.Repeat([]byte("J"), 1800)
+		if _, err := pubConn.Write(jumbo); err != nil {
+			t.Fatalf("write jumbo (%s): %v", mode, err)
+		}
+		_ = pubConn.SetReadDeadline(time.Now().Add(3 * time.Second))
+		n, err = pubConn.Read(rbuf)
+		if err != nil || !bytes.Equal(rbuf[:n], jumbo) {
+			t.Fatalf("mode=%s jumbo udp echo len=%d err=%v, want 1800", mode, n, err)
+		}
+	}
+
+	runMode("quic", "quic")
+	runMode("tcp", "tcp")
+}
+
+func TestKernelPortRangeTCPAndUDPAndConflictSuggest(t *testing.T) {
+	s, ctlAddr, stopSrv := startTestServerLive(t)
+	defer stopSrv()
+
+	// Find 3 contiguous free local TCP ports by allocating from the server range
+	// (we'll use them as local backends with distinct responses).
+	localAlloc, err := s.AllocatePortRange("", "tcp", 3)
+	if err != nil {
+		t.Fatalf("AllocatePortRange local: %v", err)
+	}
+	if localAlloc.PortEnd != localAlloc.Port+2 {
+		t.Fatalf("expected 3-port range, got %d-%d", localAlloc.Port, localAlloc.PortEnd)
+	}
+	for i := 0; i < 3; i++ {
+		port := localAlloc.Port + i
+		ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
+		if err != nil {
+			t.Fatalf("listen local backend %d: %v", port, err)
+		}
+		defer ln.Close()
+		go func(l net.Listener, p int) {
+			for {
+				c, err := l.Accept()
+				if err != nil {
+					return
+				}
+				_, _ = fmt.Fprintf(c, "PORT=%d", p)
+				_ = c.Close()
+			}
+		}(ln, port)
+	}
+
+	// Allocate a separate 3-port public TCP range.
+	pubAlloc, err := s.AllocatePortRange("", "tcp", 3)
+	if err != nil {
+		t.Fatalf("AllocatePortRange public: %v", err)
+	}
+	en := true
+	tun, err := s.CreateStandaloneTunnel(api.TunnelRequest{
+		Name:          "range-tcp",
+		Type:          store.TunnelTCP,
+		Local:         fmt.Sprintf("127.0.0.1:%d", localAlloc.Port),
+		RemotePort:    pubAlloc.Port,
+		RemotePortEnd: pubAlloc.PortEnd,
+		LeaseID:       pubAlloc.LeaseID,
+		Enabled:       &en,
+	})
+	if err != nil {
+		t.Fatalf("CreateStandaloneTunnel range: %v", err)
+	}
+	if tun.RemotePort != pubAlloc.Port || tun.RemotePortEnd != pubAlloc.PortEnd {
+		t.Fatalf("unexpected tunnel range: %+v", tun)
+	}
+
+	// Connect agent and verify 1:1 offset mapping across all 3 ports!
+	ag := agent.New(agent.Options{
+		Addr:      ctlAddr,
+		AuthToken: s.AuthToken(),
+		Name:      "t-" + tun.ID,
+		Pin:       s.Pin(),
+		Logger:    log.New("error", ""),
+	})
+	agCtx, agCancel := context.WithCancel(context.Background())
+	agDone := make(chan struct{})
+	go func() {
+		defer close(agDone)
+		ag.Run(agCtx)
+	}()
+	defer func() {
+		agCancel()
+		<-agDone
+	}()
+
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if cur, ok := s.Tunnel(tun.ID); ok && cur.Online {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+
+	for i := 0; i < 3; i++ {
+		pubP := pubAlloc.Port + i
+		wantLocalP := localAlloc.Port + i
+		c, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", pubP), 2*time.Second)
+		if err != nil {
+			t.Fatalf("dial range port %d (offset %d): %v", pubP, i, err)
+		}
+		_ = c.SetReadDeadline(time.Now().Add(2 * time.Second))
+		got, err := io.ReadAll(c)
+		_ = c.Close()
+		want := fmt.Sprintf("PORT=%d", wantLocalP)
+		if err != nil || string(got) != want {
+			t.Fatalf("range offset %d (pub %d -> local %d): got (%q, %v), want %q", i, pubP, wantLocalP, got, err, want)
+		}
+	}
+
+	// 1. Overlapping range must fail with structured conflict + nearest clean suggestion!
+	_, err = s.CreateStandaloneTunnel(api.TunnelRequest{
+		Name:          "overlap-tcp",
+		Type:          store.TunnelTCP,
+		Local:         "127.0.0.1:9000",
+		RemotePort:    pubAlloc.Port + 1,
+		RemotePortEnd: pubAlloc.Port + 4,
+		Enabled:       &en,
+	})
+	if err == nil {
+		t.Fatal("expected overlap port range to be rejected")
+	}
+	status, body := ErrorBody(err)
+	if status != 409 || body.Code != "port_conflict" || len(body.Conflicts) < 2 {
+		t.Fatalf("unexpected conflict error body: status=%d body=%+v", status, body)
+	}
+	if body.SuggestedStart == 0 || body.SuggestedEnd-body.SuggestedStart != 3 {
+		t.Fatalf("expected 4-port clean suggestion, got %d-%d", body.SuggestedStart, body.SuggestedEnd)
+	}
+
+	// Creating using the suggested range must succeed immediately!
+	suggestedTun, err := s.CreateStandaloneTunnel(api.TunnelRequest{
+		Name:          "overlap-tcp-fixed",
+		Type:          store.TunnelTCP,
+		Local:         "127.0.0.1:9000",
+		RemotePort:    body.SuggestedStart,
+		RemotePortEnd: body.SuggestedEnd,
+		Enabled:       &en,
+	})
+	if err != nil {
+		t.Fatalf("creating with suggested clean range failed: %v", err)
+	}
+	if suggestedTun.RemotePort != body.SuggestedStart || suggestedTun.RemotePortEnd != body.SuggestedEnd {
+		t.Fatalf("unexpected suggested tunnel: %+v", suggestedTun)
+	}
+
+	// 2. 101-port range must be rejected (max is 100).
+	_, err = s.CreateStandaloneTunnel(api.TunnelRequest{
+		Name:          "too-wide",
+		Type:          store.TunnelTCP,
+		Local:         "127.0.0.1:10000",
+		RemotePort:    35000,
+		RemotePortEnd: 35100, // 101 ports
+		Enabled:       &en,
+	})
+	if err == nil {
+		t.Fatal("expected 101-port range to be rejected")
+	}
+
+	// 3. HTTP range must be rejected.
+	_, err = s.CreateStandaloneTunnel(api.TunnelRequest{
+		Name:          "http-range-bad",
+		Type:          store.TunnelHTTP,
+		Local:         "127.0.0.1:8080",
+		RemotePort:    36000,
+		RemotePortEnd: 36005,
+		Enabled:       &en,
+	})
+	if err == nil {
+		t.Fatal("expected HTTP port range to be rejected")
+	}
+
+	// 4. Exact 100-port UDP range must succeed!
+	udp100, err := s.AllocatePortRange("", "udp", 100)
+	if err != nil {
+		t.Fatalf("AllocatePortRange udp 100: %v", err)
+	}
+	if udp100.PortEnd-udp100.Port+1 != 100 {
+		t.Fatalf("expected 100-port udp range, got %d-%d", udp100.Port, udp100.PortEnd)
+	}
+	udpTun, err := s.CreateStandaloneTunnel(api.TunnelRequest{
+		Name:          "udp-100",
+		Type:          store.TunnelUDP,
+		Local:         fmt.Sprintf("127.0.0.1:%d", udp100.Port),
+		RemotePort:    udp100.Port,
+		RemotePortEnd: udp100.PortEnd,
+		LeaseID:       udp100.LeaseID,
+		Enabled:       &en,
+	})
+	if err != nil {
+		t.Fatalf("CreateStandaloneTunnel 100-port UDP failed: %v", err)
+	}
+	if udpTun.RemotePortEnd-udpTun.RemotePort+1 != 100 {
+		t.Fatalf("unexpected 100-port udp tunnel: %+v", udpTun)
 	}
 }

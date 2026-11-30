@@ -91,9 +91,10 @@ type ProxyConfig struct {
 	Type        string   `toml:"type" yaml:"type"` // tcp | udp | http
 	Local       string   `toml:"local,omitempty" yaml:"local,omitempty"`
 	LocalIP     string   `toml:"local_ip,omitempty" yaml:"local_ip,omitempty"`
-	LocalPort   int      `toml:"local_port,omitempty,omitzero" yaml:"local_port,omitempty"`
-	RemotePort  int      `toml:"remote_port,omitempty,omitzero" yaml:"remote_port,omitempty"`
-	Hosts       []string `toml:"hosts,omitempty" yaml:"hosts,omitempty"`
+	LocalPort     int      `toml:"local_port,omitempty,omitzero" yaml:"local_port,omitempty"`
+	RemotePort    int      `toml:"remote_port,omitempty,omitzero" yaml:"remote_port,omitempty"`
+	RemotePortEnd int      `toml:"remote_port_end,omitempty,omitzero" yaml:"remote_port_end,omitempty"`
+	Hosts         []string `toml:"hosts,omitempty" yaml:"hosts,omitempty"`
 	BandwidthKB int      `toml:"bandwidth_kb,omitempty,omitzero" yaml:"bandwidth_kb,omitempty"`
 	QuotaMB     int64    `toml:"quota_mb,omitempty,omitzero" yaml:"quota_mb,omitempty"`
 }
@@ -122,6 +123,7 @@ type Agent struct {
 	Name       string        `toml:"name,omitempty" yaml:"name,omitempty"`
 	Pin        string        `toml:"pin,omitempty" yaml:"pin,omitempty"`
 	CA         bool          `toml:"ca,omitempty" yaml:"ca,omitempty"`
+	Transport  string        `toml:"transport,omitempty" yaml:"transport,omitempty"` // auto | quic | tcp
 	Proxies    []ProxyConfig `toml:"proxies,omitempty" yaml:"proxies,omitempty"`
 
 	Servers  []AgentServer `toml:"server,omitempty" yaml:"servers,omitempty"`
@@ -143,7 +145,8 @@ type AgentServer struct {
 	// CA verifies the server against the system trust store instead of a
 	// pinned fingerprint. It is used when the peer serves a publicly trusted
 	// certificate (ACME), where the fingerprint changes on renewal.
-	CA bool `toml:"ca,omitempty" yaml:"ca,omitempty"`
+	CA        bool   `toml:"ca,omitempty" yaml:"ca,omitempty"`
+	Transport string `toml:"transport,omitempty" yaml:"transport,omitempty"` // auto | quic | tcp
 }
 
 // IsYAMLPath reports whether path should be decoded/encoded as YAML.

@@ -6,6 +6,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -48,10 +49,11 @@ func (s *Server) CreateTunnel(req api.TunnelRequest) (api.Tunnel, error) {
 
 // CreateTunnelForOwner validates and stores a new tunnel owned by ownerID.
 func (s *Server) CreateTunnelForOwner(ownerID string, req api.TunnelRequest) (api.Tunnel, error) {
+	sysPorts := s.systemPorts(store.TunnelNetwork(req.Type))
 	var created store.Tunnel
 	err := s.st.Update(func(st *store.State) error {
 		oid := defaultOwnerID(st, ownerID)
-		t, err := buildTunnel(st, oid, req, nil, st.Settings.Domain, false)
+		t, err := buildTunnel(st, oid, req, nil, st.Settings.Domain, false, sysPorts)
 		if err != nil {
 			return err
 		}
@@ -89,10 +91,11 @@ func (s *Server) CreateStandaloneTunnel(req api.TunnelRequest) (api.Tunnel, erro
 // without requiring a pre-registered edge node.
 func (s *Server) CreateStandaloneTunnelForOwner(ownerID string, req api.TunnelRequest) (api.Tunnel, error) {
 	req.NodeID = ""
+	sysPorts := s.systemPorts(store.TunnelNetwork(req.Type))
 	var created store.Tunnel
 	err := s.st.Update(func(st *store.State) error {
 		oid := defaultOwnerID(st, ownerID)
-		t, err := buildTunnel(st, oid, req, nil, st.Settings.Domain, true)
+		t, err := buildTunnel(st, oid, req, nil, st.Settings.Domain, true, sysPorts)
 		if err != nil {
 			return err
 		}
@@ -178,13 +181,14 @@ func (s *Server) CreateTunnelAwaitingForOwner(ownerID string, req api.TunnelRequ
 		ttl = time.Hour
 	}
 
+	sysPorts := s.systemPorts(store.TunnelNetwork(req.Type))
 	var created store.Tunnel
 	var code string
 	var expiresAt time.Time
 	err := s.st.Update(func(st *store.State) error {
 		oid := defaultOwnerID(st, ownerID)
 		if req.RemotePort == 0 {
-			port, err := pickPort(st, "", store.TunnelNetwork(req.Type))
+			port, err := pickPort(st, "", store.TunnelNetwork(req.Type), sysPorts)
 			if err != nil {
 				return err
 			}
@@ -201,7 +205,7 @@ func (s *Server) CreateTunnelAwaitingForOwner(ownerID string, req api.TunnelRequ
 			req.Name = name
 		}
 		req.NodeID = ""
-		t, err := buildTunnel(st, oid, req, nil, st.Settings.Domain, true)
+		t, err := buildTunnel(st, oid, req, nil, st.Settings.Domain, true, sysPorts)
 		if err != nil {
 			return err
 		}
@@ -264,8 +268,13 @@ func (s *Server) UpdateTunnelForOwner(ownerID, id string, req api.TunnelRequest)
 			return errNotFound("tunnel not found")
 		}
 		tunOwner = cur.OwnerID
+		effType := strings.TrimSpace(req.Type)
+		if effType == "" {
+			effType = cur.Type
+		}
+		sysPorts := s.systemPorts(store.TunnelNetwork(effType))
 		allowNoNode := cur.NodeID == "" && strings.TrimSpace(req.NodeID) == ""
-		next, err := buildTunnel(st, cur.OwnerID, req, cur, st.Settings.Domain, allowNoNode)
+		next, err := buildTunnel(st, cur.OwnerID, req, cur, st.Settings.Domain, allowNoNode, sysPorts)
 		if err != nil {
 			return err
 		}
@@ -279,6 +288,7 @@ func (s *Server) UpdateTunnelForOwner(ownerID, id string, req api.TunnelRequest)
 		cur.Type = next.Type
 		cur.Local = next.Local
 		cur.RemotePort = next.RemotePort
+		cur.RemotePortEnd = next.RemotePortEnd
 		cur.Hosts = next.Hosts
 		cur.Enabled = next.Enabled
 		cur.BandwidthKB = next.BandwidthKB
@@ -474,13 +484,14 @@ func (s *Server) SetTunnelEnabledForOwner(ownerID, id string, on bool) error {
 
 // buildTunnel normalises and validates a tunnel description. It mutates the
 // lease list only when a valid lease is supplied.
-func buildTunnel(st *store.State, ownerID string, req api.TunnelRequest, existing *store.Tunnel, domain string, allowAwaiting bool) (*store.Tunnel, error) {
+func buildTunnel(st *store.State, ownerID string, req api.TunnelRequest, existing *store.Tunnel, domain string, allowAwaiting bool, sysPorts map[int]bool) (*store.Tunnel, error) {
 	t := &store.Tunnel{Enabled: true, OwnerID: ownerID}
 	name := strings.TrimSpace(req.Name)
 	nodeID := strings.TrimSpace(req.NodeID)
 	typ := strings.TrimSpace(req.Type)
 	local := strings.TrimSpace(req.Local)
 	port := req.RemotePort
+	portEnd := req.RemotePortEnd
 	hosts := req.Hosts
 
 	var owner *store.User
@@ -515,6 +526,9 @@ func buildTunnel(st *store.State, ownerID string, req api.TunnelRequest, existin
 		}
 		if port == 0 && !req.ClearRemotePort {
 			port = existing.RemotePort
+			if portEnd == 0 {
+				portEnd = existing.RemotePortEnd
+			}
 		}
 		if hosts == nil {
 			hosts = existing.Hosts
@@ -597,21 +611,26 @@ func buildTunnel(st *store.State, ownerID string, req api.TunnelRequest, existin
 
 	switch typ {
 	case store.TunnelTCP:
-		p, err := bindPort(st, port, existing, req.LeaseID, "tcp")
+		pStart, pEnd, err := bindPortRange(st, ownerID, port, portEnd, normLocal, existing, req.LeaseID, "tcp", sysPorts)
 		if err != nil {
 			return nil, err
 		}
-		t.RemotePort = p
+		t.RemotePort = pStart
+		t.RemotePortEnd = pEnd
 		t.Hosts = nil
 	case store.TunnelHTTP:
+		if portEnd > 0 && portEnd != port {
+			return nil, errBad("remote_port_end", "HTTP 隧道仅支持单端口或域名模式，不支持端口范围穿透")
+		}
 		norm := normalizeHosts(hosts)
 		if port > 0 {
 			// Port based HTTP: reachable as http://<server-ip>:<port>/ .
-			p, err := bindPort(st, port, existing, req.LeaseID, "tcp")
+			pStart, _, err := bindPortRange(st, ownerID, port, 0, normLocal, existing, req.LeaseID, "tcp", sysPorts)
 			if err != nil {
 				return nil, err
 			}
-			t.RemotePort = p
+			t.RemotePort = pStart
+			t.RemotePortEnd = 0
 			t.Hosts = norm
 			break
 		}
@@ -646,62 +665,166 @@ func buildTunnel(st *store.State, ownerID string, req api.TunnelRequest, existin
 		}
 		t.Hosts = norm
 		t.RemotePort = 0
+		t.RemotePortEnd = 0
 		if req.LeaseID != "" {
 			return nil, errBad("lease", "domain tunnels do not need a port reservation")
 		}
 	case store.TunnelUDP:
 		// UDP has no Host header or SNI, so it is always a plain forwarded
-		// port: DNS, WireGuard, game servers, syslog and friends.
+		// port (or port range): DNS, WireGuard, game servers, syslog and friends.
 		if len(normalizeHosts(hosts)) > 0 {
 			return nil, errBad("hosts", "udp tunnels are port based only and cannot use domains")
 		}
-		p, err := bindPort(st, port, existing, req.LeaseID, "udp")
+		pStart, pEnd, err := bindPortRange(st, ownerID, port, portEnd, normLocal, existing, req.LeaseID, "udp", sysPorts)
 		if err != nil {
 			return nil, err
 		}
-		t.RemotePort = p
+		t.RemotePort = pStart
+		t.RemotePortEnd = pEnd
 		t.Hosts = nil
 	}
 	return t, nil
 }
 
-// bindPort validates and reserves a public port for TCP, HTTP and UDP
-// tunnels: it must be inside the configured range, free in the store within
-// the same port space, not already bound on this host, and match any lease
-// handed out earlier.
-func bindPort(st *store.State, port int, existing *store.Tunnel, leaseID, network string) (int, error) {
+// bindPortRange validates and reserves a single public port or contiguous port
+// range (up to store.MaxPortRangeSpan = 100 ports). On any internal or host-OS
+// conflict it rejects atomically with per-port reasons AND a nearest clean
+// contiguous range suggestion so the user can fix it in one click.
+func bindPortRange(st *store.State, ownerID string, portStart, portEnd int, normLocal string, existing *store.Tunnel, leaseID, network string, sysPorts map[int]bool) (int, int, error) {
 	lo, hi := st.Settings.PortRange[0], st.Settings.PortRange[1]
 	if lo == 0 {
 		lo, hi = 20000, 29999
 	}
-	if port == 0 {
-		p, err := pickPort(st, idOf(existing), network)
-		if err != nil {
-			return 0, err
+	if portStart == 0 {
+		if portEnd > 0 {
+			return 0, 0, errBad("remote_port", "请先填写起始远程端口")
 		}
-		port = p
+		p, err := pickPort(st, idOf(existing), network, sysPorts)
+		if err != nil {
+			return 0, 0, err
+		}
+		portStart = p
 	}
-	if port < lo || port > hi {
-		return 0, errBad("remote_port", fmt.Sprintf("port must be between %d and %d", lo, hi))
+	if portEnd == portStart {
+		portEnd = 0
 	}
+	effEnd := portStart
+	if portEnd > 0 {
+		if portEnd < portStart {
+			return 0, 0, errBad("remote_port_end", "结束端口不能小于起始端口")
+		}
+		effEnd = portEnd
+	}
+	span := effEnd - portStart + 1
+	if span > store.MaxPortRangeSpan {
+		return 0, 0, errBad("remote_port_end", fmt.Sprintf("单条端口范围隧道最多支持 %d 个端口（当前跨度 %d 个）", store.MaxPortRangeSpan, span))
+	}
+	if portStart < lo || effEnd > hi {
+		return 0, 0, errBad("remote_port", fmt.Sprintf("port must be between %d and %d", lo, hi))
+	}
+
+	// Ensure mapped local port range [localStart, localStart+span-1] fits in 1..65535.
+	if span > 1 {
+		if _, pStr, err := net.SplitHostPort(normLocal); err == nil {
+			if lp, err := strconv.Atoi(pStr); err == nil && lp+span-1 > 65535 {
+				return 0, 0, errBad("local", fmt.Sprintf("本地起始端口 %d 加上 %d 个端口跨度超出 65535 上限", lp, span))
+			}
+		}
+	}
+
+	// Build conflict map for every port in [portStart, effEnd].
+	now := time.Now().UTC()
+	var conflicts []api.PortConflict
+	for p := portStart; p <= effEnd; p++ {
+		if sysPorts[p] {
+			conflicts = append(conflicts, api.PortConflict{Port: p, Reason: "NFR 系统服务端口"})
+			continue
+		}
+		if reason := tunnelPortConflict(st, ownerID, existing, network, p); reason != "" {
+			conflicts = append(conflicts, api.PortConflict{Port: p, Reason: reason})
+			continue
+		}
+		if reason := leasePortConflict(st, now, leaseID, idOf(existing), network, p); reason != "" {
+			conflicts = append(conflicts, api.PortConflict{Port: p, Reason: reason})
+			continue
+		}
+		alreadyOwned := existing != nil && store.TunnelNetwork(existing.Type) == network && existing.ContainsPort(p)
+		if !alreadyOwned && !canListen(network, p) {
+			conflicts = append(conflicts, api.PortConflict{Port: p, Reason: "被宿主机外部进程占用"})
+		}
+	}
+
+	if len(conflicts) > 0 {
+		sugStart, sugEnd, _ := pickPortRange(st, idOf(existing), network, span, sysPorts)
+		if span == 1 {
+			c := conflicts[0]
+			if c.Reason == "被宿主机外部进程占用" {
+				return 0, 0, errPortConflict("port_busy", fmt.Sprintf("port %d is already in use on this host", c.Port), conflicts, sugStart, sugEnd)
+			}
+			return 0, 0, errPortConflict("port_taken", fmt.Sprintf("port %d is already in use (%s)", c.Port, c.Reason), conflicts, sugStart, sugEnd)
+		}
+		preview := make([]string, 0, 5)
+		for i, c := range conflicts {
+			if i >= 5 {
+				break
+			}
+			preview = append(preview, fmt.Sprintf("%d（%s）", c.Port, c.Reason))
+		}
+		extra := ""
+		if len(conflicts) > 5 {
+			extra = fmt.Sprintf(" 等共 %d 个端口", len(conflicts))
+		}
+		msg := fmt.Sprintf("端口范围 %d-%d 存在冲突：%s%s", portStart, effEnd, strings.Join(preview, "、"), extra)
+		if sugStart > 0 && sugEnd >= sugStart {
+			msg += fmt.Sprintf("；推荐改用空闲段 %d-%d", sugStart, sugEnd)
+		}
+		return 0, 0, errPortConflict("port_conflict", msg, conflicts, sugStart, sugEnd)
+	}
+
+	if err := consumeLease(st, leaseID, portStart, effEnd, idOf(existing), network); err != nil {
+		return 0, 0, err
+	}
+	if effEnd == portStart {
+		return portStart, 0, nil
+	}
+	return portStart, effEnd, nil
+}
+
+func tunnelPortConflict(st *store.State, ownerID string, existing *store.Tunnel, network string, port int) string {
 	for _, o := range st.Tunnels {
 		if existing != nil && o.ID == existing.ID {
 			continue
 		}
-		// TCP/HTTP and UDP listen in independent spaces, so a clash only
-		// matters within the same protocol.
-		if o.RemotePort == port && store.TunnelNetwork(o.Type) == network {
-			return 0, errConflict("port_taken", fmt.Sprintf("port %d is already in use", port))
+		if store.TunnelNetwork(o.Type) == network && o.ContainsPort(port) {
+			if ownerID != "" && o.OwnerID != ownerID {
+				return "已被其他隧道占用"
+			}
+			return fmt.Sprintf("被隧道「%s」占用", o.Name)
 		}
 	}
-	samePort := existing != nil && existing.RemotePort == port
-	if !samePort && !canListen(network, port) {
-		return 0, errConflict("port_busy", fmt.Sprintf("port %d is already in use on this host", port))
+	return ""
+}
+
+func leasePortConflict(st *store.State, now time.Time, leaseID, tunnelID, network string, port int) string {
+	for _, l := range st.Leases {
+		if now.After(l.ExpiresAt) {
+			continue
+		}
+		if leaseID != "" && l.ID == leaseID {
+			continue
+		}
+		if tunnelID != "" && l.TunnelID == tunnelID {
+			continue
+		}
+		netKind := l.Network
+		if netKind == "" {
+			netKind = "tcp"
+		}
+		if netKind == network && port >= l.Port && port <= l.EndPort() {
+			return "被临时租约占用"
+		}
 	}
-	if err := consumeLease(st, leaseID, port, idOf(existing), network); err != nil {
-		return 0, err
-	}
-	return port, nil
+	return ""
 }
 
 func idOf(t *store.Tunnel) string {

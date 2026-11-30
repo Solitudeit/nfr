@@ -35,6 +35,80 @@ export function formatClock(ts: number | string): string {
   return d.toLocaleTimeString('zh-CN', { hour12: false })
 }
 
+export const MAX_PORT_RANGE_SPAN = 100
+
+export function isPortRangeTunnel(t: Pick<Tunnel, 'remote_port' | 'remote_port_end'>): boolean {
+  return Boolean(t.remote_port > 0 && t.remote_port_end && t.remote_port_end > t.remote_port)
+}
+
+export function tunnelPortCount(t: Pick<Tunnel, 'remote_port' | 'remote_port_end'>): number {
+  if (isPortRangeTunnel(t)) {
+    return (t.remote_port_end as number) - t.remote_port + 1
+  }
+  return t.remote_port > 0 ? 1 : 0
+}
+
+export function tunnelPortLabel(t: Pick<Tunnel, 'remote_port' | 'remote_port_end'>): string {
+  if (isPortRangeTunnel(t)) {
+    return `${t.remote_port}-${t.remote_port_end}`
+  }
+  return t.remote_port > 0 ? String(t.remote_port) : ''
+}
+
+export function tunnelLocalDisplay(t: Pick<Tunnel, 'local' | 'remote_port' | 'remote_port_end'>): string {
+  if (!isPortRangeTunnel(t)) return t.local
+  const span = (t.remote_port_end as number) - t.remote_port
+  const raw = (t.local || '').trim()
+  const v6 = raw.match(/^\[([^\]]+)\]:(\d+)$/)
+  if (v6) {
+    const start = Number(v6[2])
+    if (Number.isFinite(start) && start > 0) {
+      return `[${v6[1]}]:${start}-${start + span}`
+    }
+    return t.local
+  }
+  const idx = raw.lastIndexOf(':')
+  if (idx > 0) {
+    const start = Number(raw.slice(idx + 1))
+    if (Number.isFinite(start) && start > 0) {
+      return `${raw.slice(0, idx)}:${start}-${start + span}`
+    }
+  }
+  return t.local
+}
+
+export function parsePortRangeText(raw: string): {
+  start: number
+  end: number
+  count: number
+  error?: string
+} {
+  const s = (raw || '').trim()
+  if (!s) return { start: 0, end: 0, count: 0, error: '请填写端口范围，例如 2333-2360' }
+  const m = s.match(/^(\d+)\s*[-~～—:]\s*(\d+)$/)
+  if (!m) {
+    return { start: 0, end: 0, count: 0, error: '格式应为「起始端口-结束端口」，例如 2333-2360' }
+  }
+  const start = Number(m[1])
+  const end = Number(m[2])
+  if (!Number.isInteger(start) || !Number.isInteger(end) || start < 1 || start > 65535 || end < 1 || end > 65535) {
+    return { start: 0, end: 0, count: 0, error: '端口必须在 1–65535 之间' }
+  }
+  if (end <= start) {
+    return { start, end, count: 0, error: '结束端口必须大于起始端口（单端口请使用「普通单端口穿透」）' }
+  }
+  const count = end - start + 1
+  if (count > MAX_PORT_RANGE_SPAN) {
+    return {
+      start,
+      end,
+      count,
+      error: `单条隧道最多支持 ${MAX_PORT_RANGE_SPAN} 个连续端口（当前共 ${count} 个，例如 ${start}-${start + MAX_PORT_RANGE_SPAN - 1}）`,
+    }
+  }
+  return { start, end, count }
+}
+
 export function tunnelPublicAddress(t: Tunnel): string {
   if (t.type === 'http') {
     if (t.hosts && t.hosts.length > 0) {
@@ -48,11 +122,12 @@ export function tunnelPublicAddress(t: Tunnel): string {
     }
     return '待配置域名或端口'
   }
-  if (t.public_host && t.remote_port > 0) {
-    return `${t.public_host}:${t.remote_port}`
+  const portLabel = tunnelPortLabel(t)
+  if (t.public_host && portLabel) {
+    return `${t.public_host}:${portLabel}`
   }
-  if (t.remote_port > 0) {
-    return `:${t.remote_port}`
+  if (portLabel) {
+    return `:${portLabel}`
   }
   return '未分配端口'
 }

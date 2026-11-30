@@ -14,6 +14,11 @@ export interface InstanceInfo {
   tunnels: number
 }
 
+export interface PortConflict {
+  port: number
+  reason: string
+}
+
 export interface Tunnel {
   id: string
   owner_id?: string
@@ -23,6 +28,7 @@ export interface Tunnel {
   type: 'tcp' | 'udp' | 'http' | string
   local: string
   remote_port: number
+  remote_port_end?: number
   hosts?: string[]
   enabled: boolean
   bandwidth_kb?: number
@@ -35,6 +41,8 @@ export interface Tunnel {
   awaiting?: boolean
   target_down?: boolean
   public_host?: string
+  transport?: 'quic' | 'tcp' | string
+  failed_ports?: number[]
   status: string
   status_kind: 'on' | 'idle' | 'warn' | 'err' | 'off' | string
   in: number
@@ -58,6 +66,7 @@ export interface NodeItem {
   online: boolean
   region?: string
   remote_addr?: string
+  transport?: 'quic' | 'tcp' | string
   last_seen?: string
   latency_ms?: number
   tunnels: number
@@ -108,6 +117,7 @@ export interface TunnelRequest {
   type: string
   local: string
   remote_port: number
+  remote_port_end?: number
   hosts?: string[]
   enabled?: boolean
   lease_id?: string
@@ -117,6 +127,7 @@ export interface TunnelRequest {
 
 export interface AllocateResponse {
   port: number
+  port_end?: number
   lease_id: string
   expires_at: string
 }

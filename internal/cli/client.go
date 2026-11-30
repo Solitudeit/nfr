@@ -422,14 +422,19 @@ func runAgentsContext(ctx context.Context, cfg config.Agent, lg *slog.Logger) {
 				typ = "tcp"
 			}
 			proxies = append(proxies, proto.ProxySpec{
-				Name:        strings.TrimSpace(p.Name),
-				Type:        typ,
-				Local:       p.EffectiveLocal(),
-				RemotePort:  p.RemotePort,
-				Hosts:       p.Hosts,
-				BandwidthKB: p.BandwidthKB,
-				QuotaMB:     p.QuotaMB,
+				Name:          strings.TrimSpace(p.Name),
+				Type:          typ,
+				Local:         p.EffectiveLocal(),
+				RemotePort:    p.RemotePort,
+				RemotePortEnd: p.RemotePortEnd,
+				Hosts:         p.Hosts,
+				BandwidthKB:   p.BandwidthKB,
+				QuotaMB:       p.QuotaMB,
 			})
+		}
+		trMode := strings.TrimSpace(s.Transport)
+		if trMode == "" {
+			trMode = strings.TrimSpace(cfg.Transport)
 		}
 		a := agent.New(agent.Options{
 			Addr:      s.Addr,
@@ -440,6 +445,7 @@ func runAgentsContext(ctx context.Context, cfg config.Agent, lg *slog.Logger) {
 			NodeID:    s.NodeID,
 			Pin:       s.Pin,
 			CA:        s.CA,
+			Transport: trMode,
 			Logger:    lg,
 		})
 		wg.Add(1)

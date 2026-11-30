@@ -10,6 +10,7 @@ import (
 
 	"github.com/solitudeit/nfr/internal/api"
 	"github.com/solitudeit/nfr/internal/auth"
+	"github.com/solitudeit/nfr/internal/server"
 	"github.com/solitudeit/nfr/internal/store"
 )
 
@@ -348,6 +349,7 @@ func (p *Panel) apiAllocatePort(w http.ResponseWriter, r *http.Request) {
 		TunnelID string `json:"tunnel_id"`
 		Network  string `json:"network"`
 		Type     string `json:"type"`
+		Count    int    `json:"count"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil && err != io.EOF {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求 JSON 格式无效"})
@@ -360,9 +362,9 @@ func (p *Panel) apiAllocatePort(w http.ResponseWriter, r *http.Request) {
 	if netKind != "udp" {
 		netKind = "tcp"
 	}
-	resp, err := p.srv.AllocatePort(req.TunnelID, netKind)
+	resp, err := p.srv.AllocatePortRange(req.TunnelID, netKind, req.Count)
 	if err != nil {
-		writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
+		writeSrvErr(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, resp)
@@ -661,18 +663,20 @@ func (p *Panel) apiUpgradeProgress(w http.ResponseWriter, r *http.Request) {
 }
 
 func writeSrvErr(w http.ResponseWriter, err error) {
-	msg := err.Error()
-	low := strings.ToLower(msg)
-	status := http.StatusBadRequest
-	switch {
-	case strings.Contains(low, "not found"), strings.Contains(low, "unknown"), strings.Contains(msg, "不存在"):
-		status = http.StatusNotFound
-	case strings.Contains(low, "already"), strings.Contains(low, "in use"), strings.Contains(low, "conflict"), strings.Contains(msg, "已存在"), strings.Contains(msg, "已占用"):
-		status = http.StatusConflict
-	case strings.Contains(msg, "停用"), strings.Contains(low, "forbidden"):
-		status = http.StatusForbidden
+	status, body := server.ErrorBody(err)
+	if body.Code == "" {
+		msg := body.Error
+		low := strings.ToLower(msg)
+		switch {
+		case strings.Contains(low, "not found"), strings.Contains(low, "unknown"), strings.Contains(msg, "不存在"):
+			status = http.StatusNotFound
+		case strings.Contains(low, "already"), strings.Contains(low, "in use"), strings.Contains(low, "conflict"), strings.Contains(msg, "已存在"), strings.Contains(msg, "已占用"):
+			status = http.StatusConflict
+		case strings.Contains(msg, "停用"), strings.Contains(low, "forbidden"):
+			status = http.StatusForbidden
+		}
 	}
-	writeJSON(w, status, map[string]string{"error": msg})
+	writeJSON(w, status, body)
 }
 
 func certSourceLabel(source string) string {

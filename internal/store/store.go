@@ -8,9 +8,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -117,6 +119,10 @@ type Settings struct {
 	UpdateChannel string `json:"update_channel,omitempty"`
 }
 
+// MaxPortRangeSpan is the maximum number of ports a single port-range tunnel
+// may span (inclusive: RemotePortEnd - RemotePort + 1 <= 100).
+const MaxPortRangeSpan = 100
+
 // Tunnel is one published service.
 type Tunnel struct {
 	ID              string    `json:"id"`
@@ -126,6 +132,7 @@ type Tunnel struct {
 	Type            string    `json:"type"`
 	Local           string    `json:"local"`
 	RemotePort      int       `json:"remote_port"`
+	RemotePortEnd   int       `json:"remote_port_end,omitempty"`
 	Hosts           []string  `json:"hosts,omitempty"`
 	Enabled         bool      `json:"enabled"`
 	BandwidthKB     int       `json:"bandwidth_kb,omitempty"`      // per direction, 0 = unlimited
@@ -137,6 +144,56 @@ type Tunnel struct {
 	ManagedByConfig bool      `json:"managed_by_config,omitempty"` // synced from client.toml / client.yaml proxies
 	CreatedAt       time.Time `json:"created_at"`
 	UpdatedAt       time.Time `json:"updated_at"`
+}
+
+// PortEnd returns the inclusive upper bound of the tunnel's public port(s).
+func (t Tunnel) PortEnd() int {
+	if t.RemotePort <= 0 {
+		return 0
+	}
+	if t.RemotePortEnd > t.RemotePort {
+		return t.RemotePortEnd
+	}
+	return t.RemotePort
+}
+
+// IsPortRange reports whether the tunnel maps a multi-port range.
+func (t Tunnel) IsPortRange() bool {
+	return t.RemotePort > 0 && t.RemotePortEnd > t.RemotePort
+}
+
+// PortCount returns how many public ports this tunnel binds.
+func (t Tunnel) PortCount() int {
+	if t.RemotePort <= 0 {
+		return 0
+	}
+	return t.PortEnd() - t.RemotePort + 1
+}
+
+// ContainsPort reports whether public port p belongs to this tunnel.
+func (t Tunnel) ContainsPort(p int) bool {
+	return t.RemotePort > 0 && p >= t.RemotePort && p <= t.PortEnd()
+}
+
+// LocalPortFor maps a hit public port onto its 1:1 offset local port.
+// Returns 0 for single-port tunnels so callers can omit StreamHeader.Port.
+func (t Tunnel) LocalPortFor(publicPort int) int {
+	if !t.IsPortRange() {
+		return 0
+	}
+	_, portStr, err := net.SplitHostPort(t.Local)
+	if err != nil {
+		return 0
+	}
+	base, err := strconv.Atoi(portStr)
+	if err != nil || base <= 0 {
+		return 0
+	}
+	mapped := base + (publicPort - t.RemotePort)
+	if mapped < 1 || mapped > 65535 {
+		return 0
+	}
+	return mapped
 }
 
 // Node is a registered edge agent.
@@ -153,13 +210,22 @@ type Node struct {
 	LastRemote string     `json:"last_remote,omitempty"`
 }
 
-// Lease reserves a remote port while an operator fills in a form.
+// Lease reserves a remote port (or contiguous port range) while an operator fills in a form.
 type Lease struct {
 	ID        string    `json:"id"`
 	Port      int       `json:"port"`
+	PortEnd   int       `json:"port_end,omitempty"`
 	Network   string    `json:"network,omitempty"` // tcp (default) | udp
 	TunnelID  string    `json:"tunnel_id,omitempty"`
 	ExpiresAt time.Time `json:"expires_at"`
+}
+
+// EndPort returns the inclusive upper bound of this lease.
+func (l Lease) EndPort() int {
+	if l.PortEnd > l.Port {
+		return l.PortEnd
+	}
+	return l.Port
 }
 
 // Remote is another NFR instance this one manages through its API.

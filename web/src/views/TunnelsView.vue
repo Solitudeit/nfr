@@ -26,6 +26,7 @@ import {
 import { apiRequest } from '@/api/client'
 import { useDashboardStore } from '@/stores/dashboard'
 import type { KickResponse, Tunnel } from '@/types/api'
+import { isPortRangeTunnel, tunnelPortCount, tunnelPortLabel } from '@/utils/format'
 import TunnelConfigModal from '@/components/TunnelConfigModal.vue'
 import TunnelDetailModal from '@/components/TunnelDetailModal.vue'
 import TunnelEditDrawer from '@/components/TunnelEditDrawer.vue'
@@ -73,7 +74,7 @@ const filteredTunnels = computed(() => {
       t.name,
       t.type,
       t.local,
-      t.remote_port ? String(t.remote_port) : '',
+      tunnelPortLabel(t),
       ...(t.hosts || []),
     ]
       .join(' ')
@@ -96,7 +97,8 @@ function latencyCls(ms?: number): string {
 }
 
 function remoteEndpointDisplay(t: Tunnel): string {
-  if (t.remote_port > 0) return String(t.remote_port)
+  const lbl = tunnelPortLabel(t)
+  if (lbl) return lbl
   if (t.hosts && t.hosts.length > 0) return t.hosts[0]
   return '—'
 }
@@ -278,6 +280,13 @@ function handleTunnelSaved(updated?: Tunnel) {
           <h3 class="card-name" :title="t.name">{{ t.name }}</h3>
           <div class="card-badges">
             <span
+              v-if="t.online && t.transport === 'quic'"
+              class="transport-pill nfr-mono"
+              title="当前通过 QUIC (UDP) 通道传输"
+            >
+              QUIC
+            </span>
+            <span
               v-if="t.online && t.latency_ms && t.latency_ms > 0"
               class="latency-pill nfr-mono"
               :class="latencyCls(t.latency_ms)"
@@ -298,11 +307,25 @@ function handleTunnelSaved(updated?: Tunnel) {
           </div>
           <div class="kv-row">
             <span class="kv-label">协议:</span>
-            <span class="kv-val nfr-mono">{{ t.type.toUpperCase() }}</span>
+            <span class="kv-val nfr-mono">
+              {{ t.type.toUpperCase() }}
+              <span v-if="isPortRangeTunnel(t)" class="range-count-pill">
+                {{ tunnelPortCount(t) }} 端口
+              </span>
+            </span>
           </div>
           <div class="kv-row">
-            <span class="kv-label">{{ t.remote_port > 0 ? '远程端口:' : '绑定域名:' }}</span>
-            <span class="kv-val nfr-mono nfr-break">{{ remoteEndpointDisplay(t) }}</span>
+            <span class="kv-label">{{ isPortRangeTunnel(t) ? '端口范围:' : t.remote_port > 0 ? '远程端口:' : '绑定域名:' }}</span>
+            <span class="kv-val nfr-mono nfr-break">
+              {{ remoteEndpointDisplay(t) }}
+              <span
+                v-if="t.failed_ports && t.failed_ports.length > 0"
+                class="failed-port-pill"
+                :title="`以下端口被宿主其他进程占用: ${t.failed_ports.join(', ')}`"
+              >
+                {{ t.failed_ports.length }} 异常
+              </span>
+            </span>
           </div>
           <div class="kv-row">
             <span class="kv-label">节点:</span>
@@ -448,6 +471,37 @@ function handleTunnelSaved(updated?: Tunnel) {
   padding: 2px 7px;
   border-radius: 6px;
   line-height: 1.35;
+}
+
+.transport-pill {
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 2px 6px;
+  border-radius: 6px;
+  line-height: 1.35;
+  background: color-mix(in srgb, var(--nfr-primary) 12%, transparent);
+  color: var(--nfr-primary);
+}
+
+.range-count-pill {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 0 6px;
+  border-radius: 5px;
+  font-size: 11px;
+  background: var(--nfr-subtle);
+  border: 1px solid var(--nfr-border);
+  color: var(--nfr-text-secondary);
+}
+
+.failed-port-pill {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 0 6px;
+  border-radius: 5px;
+  font-size: 11px;
+  background: var(--nfr-offline-bg);
+  color: var(--nfr-offline-text);
 }
 
 .latency-pill.good {

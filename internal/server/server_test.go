@@ -1177,7 +1177,7 @@ func TestHTTPReverseProxyPoolingChunkedAndUpgrade(t *testing.T) {
 		}
 	}()
 
-	a := &agentSession{nodeID: "n1", sess: srvSess, send: make(chan *proto.Frame, 8), done: make(chan struct{})}
+	a := &agentSession{nodeID: "n1", sess: transport.NewYamuxSession(srvSess), transport: "tcp", send: make(chan *proto.Frame, 8), done: make(chan struct{})}
 	s.setSession("n1", a)
 	defer s.dropSession("n1", a)
 

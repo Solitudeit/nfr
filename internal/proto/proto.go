@@ -89,29 +89,33 @@ type Frame struct {
 // ProxySpec is a tunnel declared in a client config file and synced to the
 // server when the client authenticates.
 type ProxySpec struct {
-	Name        string   `json:"name"`
-	Type        string   `json:"type"` // tcp | udp | http
-	Local       string   `json:"local"`
-	RemotePort  int      `json:"remote_port,omitempty"`
-	Hosts       []string `json:"hosts,omitempty"`
-	BandwidthKB int      `json:"bandwidth_kb,omitempty"`
-	QuotaMB     int64    `json:"quota_mb,omitempty"`
+	Name          string   `json:"name"`
+	Type          string   `json:"type"` // tcp | udp | http
+	Local         string   `json:"local"`
+	RemotePort    int      `json:"remote_port,omitempty"`
+	RemotePortEnd int      `json:"remote_port_end,omitempty"`
+	Hosts         []string `json:"hosts,omitempty"`
+	BandwidthKB   int      `json:"bandwidth_kb,omitempty"`
+	QuotaMB       int64    `json:"quota_mb,omitempty"`
 }
 
 // TunnelSpec is the agent's view of one tunnel: where to dial locally.
 type TunnelSpec struct {
-	ID         string `json:"id"`
-	Name       string `json:"name"`
-	Type       string `json:"type"` // tcp | http | udp
-	Local      string `json:"local"`
-	PublicAddr string `json:"public_addr,omitempty"`
+	ID            string `json:"id"`
+	Name          string `json:"name"`
+	Type          string `json:"type"` // tcp | http | udp
+	Local         string `json:"local"`
+	PublicAddr    string `json:"public_addr,omitempty"`
+	RemotePortEnd int    `json:"remote_port_end,omitempty"`
 }
 
 // StreamHeader prefixes every proxied connection so the agent knows which
-// local service to dial.
+// local service to dial. Port overrides the destination local port when the
+// tunnel maps a contiguous port range (0 means use TunnelSpec.Local as-is).
 type StreamHeader struct {
 	Tunnel string `json:"tunnel"`
 	Remote string `json:"remote,omitempty"`
+	Port   int    `json:"port,omitempty"`
 }
 
 var frameWriteBufPool = sync.Pool{

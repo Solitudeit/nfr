@@ -12,12 +12,14 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/quic-go/quic-go"
 	"github.com/solitudeit/nfr/internal/api"
 	"github.com/solitudeit/nfr/internal/auth"
 	"github.com/solitudeit/nfr/internal/config"
@@ -66,6 +68,7 @@ type Server struct {
 	limits       map[string]*tunnelLimit  // per tunnel bandwidth shaping
 	flushed      map[string]flushedBytes  // quota & traffic accounting: metrics totals already folded into the store
 	targetDown   map[string]targetFailure // tunnel id -> last "cannot reach the inner address" report
+	failedPorts  map[string][]int         // tunnel id -> public ports that failed to bind on reconcile
 
 	// Lock-free immutable routing table rebuilt on reconcile() for O(1) TCP/UDP/HTTP hot-path dispatch.
 	routes atomic.Pointer[routeTable]
@@ -74,6 +77,9 @@ type Server struct {
 	connsMu     sync.Mutex
 	activeConns map[string]map[io.Closer]struct{}
 
+	// Monotonic flow ID generator for native QUIC UDP datagram forwarding.
+	nextUDPFlow atomic.Uint32
+
 	httpSrv       *http.Server
 	httpsSrv      *http.Server
 	consoleSrv    *http.Server
@@ -81,6 +87,9 @@ type Server struct {
 	httpLn        net.Listener
 	httpsLn       net.Listener
 	ctlLn         net.Listener
+	quicLn        *quic.Listener
+	quicTr        *quic.Transport
+	quicPC        *net.UDPConn
 	cancel        context.CancelFunc
 	wg            sync.WaitGroup
 	updater       *updater
@@ -142,6 +151,7 @@ func New(opts Options) (*Server, string, error) {
 		lastUsed:     make(map[string]time.Time),
 		limits:       make(map[string]*tunnelLimit),
 		flushed:      make(map[string]flushedBytes),
+		failedPorts:  make(map[string][]int),
 		activeConns:  make(map[string]map[io.Closer]struct{}),
 	}
 
@@ -367,6 +377,10 @@ func (s *Server) shutdown() error {
 	if s.ctlLn != nil {
 		s.ctlLn.Close()
 	}
+	quicLn := s.quicLn
+	quicTr := s.quicTr
+	quicPC := s.quicPC
+	s.quicLn, s.quicTr, s.quicPC = nil, nil, nil
 	if s.consoleLn != nil {
 		s.consoleLn.Close()
 	}
@@ -393,11 +407,23 @@ func (s *Server) shutdown() error {
 	consoleSrv := s.consoleSrv
 	s.mu.Unlock()
 
+	if quicLn != nil {
+		_ = quicLn.Close()
+	}
 	for _, pl := range pls {
 		pl.close()
 	}
+	// Close active agent sessions BEFORE tearing down the shared QUIC UDP
+	// socket so QUIC CONNECTION_CLOSE frames are actually transmitted and
+	// agents detect server restarts immediately.
 	for _, a := range agents {
 		a.close()
+	}
+	if quicTr != nil {
+		_ = quicTr.Close()
+	}
+	if quicPC != nil {
+		_ = quicPC.Close()
 	}
 	s.closeAllHTTPProxies()
 	s.closeUDPSessions()
@@ -461,6 +487,37 @@ func (s *Server) startControl() error {
 			}()
 		}
 	}()
+
+	// Dual-stack QUIC (UDP) listener on the exact same control port so modern
+	// agents enjoy native stream isolation + RFC 9221 UDP datagrams, while
+	// gracefully falling back to TCP if UDP bind is unavailable.
+	quicTLS := s.tls.Clone()
+	quicTLS.NextProtos = []string{proto.ALPN}
+	if qln, qtr, qpc, err := transport.ListenQUIC(ln.Addr().String(), quicTLS); err != nil {
+		s.lg.Warn("quic control listener unavailable, using tcp fallback", "addr", ln.Addr().String(), "err", err)
+	} else {
+		s.mu.Lock()
+		s.quicLn = qln
+		s.quicTr = qtr
+		s.quicPC = qpc
+		s.mu.Unlock()
+		s.wg.Add(1)
+		go func() {
+			defer s.wg.Done()
+			s.lg.Info("quic control listening", "addr", qpc.LocalAddr().String())
+			for {
+				qconn, err := qln.Accept(s.ctx)
+				if err != nil {
+					return
+				}
+				s.wg.Add(1)
+				go func() {
+					defer s.wg.Done()
+					s.serveAgentSession(transport.NewQUICSession(qconn, nil, nil))
+				}()
+			}
+		}()
+	}
 	return nil
 }
 
@@ -843,8 +900,10 @@ func (s *Server) tunnelsFiltered(ownerID string) []api.Tunnel {
 	s.mu.Lock()
 	online := make(map[string]bool, len(s.agents))
 	rttByNode := make(map[string]int64, len(s.agents))
+	trByNode := make(map[string]string, len(s.agents))
 	for id, a := range s.agents {
 		online[id] = true
+		trByNode[id] = a.transport
 		if ms := a.rttMs.Load(); ms > 0 {
 			rttByNode[id] = ms
 		}
@@ -852,6 +911,15 @@ func (s *Server) tunnelsFiltered(ownerID string) []api.Tunnel {
 	failures := make(map[string]targetFailure, len(s.targetDown))
 	for id, f := range s.targetDown {
 		failures[id] = f
+	}
+	failedCopy := make(map[string][]int, len(s.failedPorts))
+	for id, ps := range s.failedPorts {
+		if len(ps) > 0 {
+			cp := make([]int, len(ps))
+			copy(cp, ps)
+			sort.Ints(cp)
+			failedCopy[id] = cp
+		}
 	}
 	s.mu.Unlock()
 	// Visitors dial the configured domain, else the operator's public
@@ -879,10 +947,10 @@ func (s *Server) tunnelsFiltered(ownerID string) []api.Tunnel {
 		}
 		v := api.Tunnel{
 			ID: t.ID, OwnerID: t.OwnerID, Name: t.Name, NodeID: t.NodeID, NodeName: nodeName,
-			Type: t.Type, Local: t.Local, RemotePort: t.RemotePort, Hosts: t.Hosts,
+			Type: t.Type, Local: t.Local, RemotePort: t.RemotePort, RemotePortEnd: t.RemotePortEnd, Hosts: t.Hosts,
 			Enabled: t.Enabled, Awaiting: awaiting, Online: nodeOnline, NodeMissing: nodeMissing, PublicHost: publicHost,
 			BandwidthKB: t.BandwidthKB, QuotaMB: t.QuotaMB, UsedBytes: t.UsedBytes, QuotaPaused: t.QuotaPaused, QuotaReason: t.QuotaReason,
-			LatencyMs: rttByNode[t.NodeID],
+			LatencyMs: rttByNode[t.NodeID], Transport: trByNode[t.NodeID], FailedPorts: failedCopy[t.ID],
 			CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt,
 		}
 		if m, ok := stats[t.ID]; ok {
@@ -957,8 +1025,9 @@ func (s *Server) nodesFiltered(ownerID string) []api.Node {
 	st := s.st.Snapshot()
 	s.mu.Lock()
 	type nodeLive struct {
-		remote string
-		rttMs  int64
+		remote    string
+		rttMs     int64
+		transport string
 	}
 	sess := make(map[string]nodeLive, len(s.agents))
 	for id, a := range s.agents {
@@ -966,7 +1035,7 @@ func (s *Server) nodesFiltered(ownerID string) []api.Node {
 		if ms < 0 {
 			ms = 0
 		}
-		sess[id] = nodeLive{remote: a.remote, rttMs: ms}
+		sess[id] = nodeLive{remote: a.remote, rttMs: ms, transport: a.transport}
 	}
 	s.mu.Unlock()
 	out := make([]api.Node, 0, len(st.Nodes))
@@ -987,6 +1056,7 @@ func (s *Server) nodesFiltered(ownerID string) []api.Node {
 			v.Online = true
 			v.RemoteAddr = live.remote
 			v.LatencyMs = live.rttMs
+			v.Transport = live.transport
 		}
 		out = append(out, v)
 	}
@@ -1048,9 +1118,12 @@ func (s *Server) notifyOwner(ownerID, msg string) {
 // helpers
 
 type errStatus struct {
-	status int
-	code   string
-	msg    string
+	status         int
+	code           string
+	msg            string
+	conflicts      []api.PortConflict
+	suggestedStart int
+	suggestedEnd   int
 }
 
 func (e *errStatus) Error() string { return e.msg }
@@ -1064,6 +1137,16 @@ func errForbidden(code, msg string) error {
 func errConflict(code, msg string) error {
 	return &errStatus{status: http.StatusConflict, code: code, msg: msg}
 }
+func errPortConflict(code, msg string, conflicts []api.PortConflict, sugStart, sugEnd int) error {
+	return &errStatus{
+		status:         http.StatusConflict,
+		code:           code,
+		msg:            msg,
+		conflicts:      conflicts,
+		suggestedStart: sugStart,
+		suggestedEnd:   sugEnd,
+	}
+}
 func errNotFound(msg string) error {
 	return &errStatus{status: http.StatusNotFound, code: "not_found", msg: msg}
 }
@@ -1074,6 +1157,53 @@ func statusOf(err error) (int, string) {
 		return e.status, e.code
 	}
 	return http.StatusInternalServerError, "internal"
+}
+
+// ErrorBody extracts the HTTP status and structured api.Error body (including
+// port-range conflict details and auto-suggested clean range when present).
+func ErrorBody(err error) (int, api.Error) {
+	var e *errStatus
+	if errors.As(err, &e) {
+		return e.status, api.Error{
+			Error:          e.msg,
+			Code:           e.code,
+			Conflicts:      e.conflicts,
+			SuggestedStart: e.suggestedStart,
+			SuggestedEnd:   e.suggestedEnd,
+		}
+	}
+	return http.StatusBadRequest, api.Error{Error: err.Error()}
+}
+
+// systemPorts returns TCP or UDP ports reserved by NFR's own listeners.
+func (s *Server) systemPorts(network string) map[int]bool {
+	out := make(map[int]bool, 4)
+	addAddr := func(addr string) {
+		if disabled(addr) {
+			return
+		}
+		if p := portNum(addr); p > 0 {
+			out[p] = true
+		}
+	}
+	addAddr(s.cfg.ControlListen)
+	if network != "udp" {
+		addAddr(s.cfg.HTTPListen)
+		addAddr(s.cfg.HTTPSListen)
+	}
+	s.mu.Lock()
+	if s.ctlLn != nil {
+		if p := portNum(s.ctlLn.Addr().String()); p > 0 {
+			out[p] = true
+		}
+	}
+	if network == "udp" && s.quicPC != nil {
+		if p := portNum(s.quicPC.LocalAddr().String()); p > 0 {
+			out[p] = true
+		}
+	}
+	s.mu.Unlock()
+	return out
 }
 
 // disabled reports whether a listener was switched off with "off" or "none".

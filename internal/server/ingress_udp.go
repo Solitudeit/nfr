@@ -1,16 +1,19 @@
 package server
 
 import (
+	"context"
 	"encoding/binary"
 	"errors"
 	"io"
 	"net"
+	"strconv"
 	"sync"
 	"time"
 
 	"github.com/solitudeit/nfr/internal/metrics"
 	"github.com/solitudeit/nfr/internal/proto"
 	"github.com/solitudeit/nfr/internal/store"
+	"github.com/solitudeit/nfr/internal/transport"
 )
 
 // UDP tunnels forward datagrams, not connections. One public socket serves
@@ -61,7 +64,7 @@ func (s *Server) serveUDPPort(port int, conn *net.UDPConn, _ store.Tunnel) {
 		if !ok || !t.Enabled {
 			continue
 		}
-		s.udpDeliver(conn, src, t, buf[:n])
+		s.udpDeliverOnPort(conn, src, t, port, buf[:n])
 	}
 }
 
@@ -76,7 +79,7 @@ func (s *Server) tunnelUDPByPort(port int) (store.Tunnel, bool) {
 	okf := false
 	_ = s.st.View(func(st *store.State) error {
 		for _, t := range st.Tunnels {
-			if t.Type == store.TunnelUDP && t.RemotePort == port {
+			if t.Type == store.TunnelUDP && t.ContainsPort(port) {
 				out, okf = t, true
 				return nil
 			}
@@ -103,13 +106,44 @@ type udpSession struct {
 	closed bool
 }
 
-// udpDeliver routes one datagram from a visitor into the session for its source
-// address, creating the agent stream on first contact.
+// udpDgramFlow tracks one visitor UDP endpoint riding native RFC 9221 QUIC
+// unreliable datagrams over an agentSession.
+type udpDgramFlow struct {
+	id         uint32
+	key        string
+	tunnelID   string
+	targetPort uint16
+	src        *net.UDPAddr
+	conn       *net.UDPConn
+	ctr        *metrics.Counter
+	lim        *tunnelLimit
+	last       time.Time
+}
+
+// udpDeliver routes one datagram for single-port callers (tests).
 func (s *Server) udpDeliver(conn *net.UDPConn, src *net.UDPAddr, t store.Tunnel, payload []byte) {
+	s.udpDeliverOnPort(conn, src, t, t.RemotePort, payload)
+}
+
+// udpDeliverOnPort routes one datagram from a visitor on publicPort into either
+// a native QUIC unreliable datagram flow (when supported and within MTU) or a
+// per-visitor framed stream session.
+func (s *Server) udpDeliverOnPort(conn *net.UDPConn, src *net.UDPAddr, t store.Tunnel, publicPort int, payload []byte) {
 	if len(payload) > udpMaxPacket {
 		return
 	}
-	key := t.ID + "|" + src.String()
+	localPort := t.LocalPortFor(publicPort)
+	key := t.ID + "|" + strconv.Itoa(publicPort) + "|" + src.String()
+
+	// Fast path: native RFC 9221 QUIC Datagram for low-jitter UDP forwarding.
+	if len(payload) <= proto.MaxQUICDatagramPayload {
+		if a := s.sessionFor(t.NodeID); a != nil && a.sess != nil && a.sess.SupportsDatagrams() {
+			if s.sendViaQUICDatagram(a, conn, src, t, key, uint16(localPort), payload) {
+				return
+			}
+		}
+	}
+
 	s.mu.Lock()
 	sess, ok := s.udpSess[key]
 	if ok {
@@ -145,7 +179,11 @@ func (s *Server) udpDeliver(conn *net.UDPConn, src *net.UDPAddr, t store.Tunnel,
 	ctr := s.met.For(t.ID)
 	ctr.Conns.Add(1)
 	ctr.Active.Add(1)
-	stream, err := s.openStream(t.NodeID, &proto.StreamHeader{Tunnel: t.ID, Remote: src.String()})
+	stream, err := s.openStream(t.NodeID, &proto.StreamHeader{
+		Tunnel: t.ID,
+		Remote: src.String(),
+		Port:   localPort,
+	})
 	if err == nil {
 		s.clearTargetDown(t.ID)
 	}
@@ -183,6 +221,159 @@ func (s *Server) udpDeliver(conn *net.UDPConn, src *net.UDPAddr, t store.Tunnel,
 	go sess.writeLoop()
 	go sess.replyLoop()
 	sess.enqueue(payload)
+}
+
+func (s *Server) sendViaQUICDatagram(a *agentSession, conn *net.UDPConn, src *net.UDPAddr, t store.Tunnel, key string, targetPort uint16, payload []byte) bool {
+	now := time.Now()
+	a.udpFlowsMu.Lock()
+	if a.udpFlows == nil {
+		a.udpFlows = make(map[uint32]*udpDgramFlow)
+		a.udpFlowByKey = make(map[string]*udpDgramFlow)
+	}
+	flow := a.udpFlowByKey[key]
+	if flow != nil {
+		flow.last = now
+		flow.lim = s.limiterFor(t)
+	} else {
+		// Enforce per-tunnel flow cap by evicting oldest idle flow.
+		count := 0
+		var oldest *udpDgramFlow
+		for _, f := range a.udpFlows {
+			if f.tunnelID == t.ID {
+				count++
+				if oldest == nil || f.last.Before(oldest.last) {
+					oldest = f
+				}
+			}
+		}
+		if count >= maxUDPSessionsPerTunnel && oldest != nil {
+			delete(a.udpFlows, oldest.id)
+			delete(a.udpFlowByKey, oldest.key)
+			oldest.ctr.Active.Add(-1)
+		}
+		fid := s.nextUDPFlow.Add(1)
+		if fid == 0 {
+			fid = s.nextUDPFlow.Add(1)
+		}
+		ctr := s.met.For(t.ID)
+		ctr.Conns.Add(1)
+		ctr.Active.Add(1)
+		flow = &udpDgramFlow{
+			id:         fid,
+			key:        key,
+			tunnelID:   t.ID,
+			targetPort: targetPort,
+			src:        src,
+			conn:       conn,
+			ctr:        ctr,
+			lim:        s.limiterFor(t),
+			last:       now,
+		}
+		a.udpFlows[fid] = flow
+		a.udpFlowByKey[key] = flow
+	}
+	a.udpFlowsMu.Unlock()
+
+	if flow.lim != nil {
+		flow.lim.up.take(len(payload))
+	}
+	bp := udpBufPool.Get().(*[]byte)
+	defer udpBufPool.Put(bp)
+	pkt, err := proto.EncodeUDPDatagram((*bp)[:0], proto.UDPDatagram{
+		TunnelID:   t.ID,
+		TargetPort: targetPort,
+		FlowID:     flow.id,
+		Payload:    payload,
+	})
+	if err != nil {
+		return false
+	}
+	if err := a.sess.SendDatagram(pkt); err != nil {
+		if transport.IsDatagramTooLarge(err) {
+			return false // cleanly fall back to reliable stream for oversized datagram
+		}
+		flow.ctr.Errs.Add(1)
+		return true
+	}
+	flow.ctr.In.Add(int64(len(payload)))
+	s.clearTargetDown(t.ID)
+	return true
+}
+
+// readAgentDatagrams delivers native QUIC datagram replies from an agent back
+// to the corresponding visitor UDP address.
+func (s *Server) readAgentDatagrams(a *agentSession) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() {
+		select {
+		case <-a.done:
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+	for {
+		raw, err := a.sess.ReceiveDatagram(ctx)
+		if err != nil {
+			return
+		}
+		dg, err := proto.DecodeUDPDatagram(raw)
+		if err != nil || len(dg.Payload) == 0 {
+			continue
+		}
+		a.udpFlowsMu.Lock()
+		flow := a.udpFlows[dg.FlowID]
+		if flow != nil {
+			flow.last = time.Now()
+		}
+		a.udpFlowsMu.Unlock()
+		if flow == nil || flow.conn == nil {
+			continue
+		}
+		if flow.lim != nil {
+			flow.lim.down.take(len(dg.Payload))
+		}
+		if _, err := flow.conn.WriteToUDP(dg.Payload, flow.src); err == nil {
+			flow.ctr.Out.Add(int64(len(dg.Payload)))
+		}
+	}
+}
+
+func (a *agentSession) closeAllUDPFlows() {
+	a.udpFlowsMu.Lock()
+	for id, f := range a.udpFlows {
+		f.ctr.Active.Add(-1)
+		delete(a.udpFlows, id)
+	}
+	a.udpFlowByKey = make(map[string]*udpDgramFlow)
+	a.udpFlowsMu.Unlock()
+}
+
+func (s *Server) pruneAgentDatagrams(cutoff time.Time, activeIDs map[string]bool) {
+	s.mu.Lock()
+	sessions := make([]*agentSession, 0, len(s.agents))
+	for _, a := range s.agents {
+		sessions = append(sessions, a)
+	}
+	s.mu.Unlock()
+	for _, a := range sessions {
+		a.udpFlowsMu.Lock()
+		for id, f := range a.udpFlows {
+			drop := false
+			if !cutoff.IsZero() && f.last.Before(cutoff) {
+				drop = true
+			}
+			if activeIDs != nil && !activeIDs[f.tunnelID] {
+				drop = true
+			}
+			if drop {
+				delete(a.udpFlows, id)
+				delete(a.udpFlowByKey, f.key)
+				f.ctr.Active.Add(-1)
+			}
+		}
+		a.udpFlowsMu.Unlock()
+	}
 }
 
 // enqueue copies payload into a pooled framed buffer and hands it to the
@@ -303,6 +494,7 @@ func (s *Server) pruneUDPSessions() {
 	for _, sess := range stale {
 		sess.close()
 	}
+	s.pruneAgentDatagrams(cutoff, nil)
 }
 
 // pruneUDPSessionsForActive immediately closes active visitor UDP sessions
@@ -323,6 +515,7 @@ func (s *Server) pruneUDPSessionsForActive(active map[int]store.Tunnel) {
 	for _, sess := range drop {
 		sess.close()
 	}
+	s.pruneAgentDatagrams(time.Time{}, activeIDs)
 }
 
 // closeUDPSessions drops every session, e.g. when the server shuts down.

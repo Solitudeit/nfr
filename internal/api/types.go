@@ -29,10 +29,11 @@ type Tunnel struct {
 	Name        string   `json:"name"`
 	NodeID      string   `json:"node_id"`
 	NodeName    string   `json:"node_name,omitempty"`
-	Type        string   `json:"type"`
-	Local       string   `json:"local"`
-	RemotePort  int      `json:"remote_port"`
-	Hosts       []string `json:"hosts,omitempty"`
+	Type          string   `json:"type"`
+	Local         string   `json:"local"`
+	RemotePort    int      `json:"remote_port"`
+	RemotePortEnd int      `json:"remote_port_end,omitempty"`
+	Hosts         []string `json:"hosts,omitempty"`
 	Enabled     bool     `json:"enabled"`
 	BandwidthKB int      `json:"bandwidth_kb,omitempty"`
 	QuotaMB     int64    `json:"quota_mb,omitempty"`
@@ -62,11 +63,13 @@ type Tunnel struct {
 	Conns      int64     `json:"conns"`
 	Active     int64     `json:"active"`
 	Errs       int64     `json:"errs"`
-	InRate     float64   `json:"in_rate"`
-	OutRate    float64   `json:"out_rate"`
-	LatencyMs  int64     `json:"latency_ms,omitempty"`
-	CreatedAt  time.Time `json:"created_at"`
-	UpdatedAt  time.Time `json:"updated_at"`
+	InRate      float64   `json:"in_rate"`
+	OutRate     float64   `json:"out_rate"`
+	LatencyMs   int64     `json:"latency_ms,omitempty"`
+	Transport   string    `json:"transport,omitempty"`
+	FailedPorts []int     `json:"failed_ports,omitempty"`
+	CreatedAt   time.Time `json:"created_at"`
+	UpdatedAt   time.Time `json:"updated_at"`
 }
 
 // Node is an edge agent as seen by the console.
@@ -79,6 +82,7 @@ type Node struct {
 	Version    string     `json:"version,omitempty"`
 	Online     bool       `json:"online"`
 	LatencyMs  int64      `json:"latency_ms,omitempty"`
+	Transport  string     `json:"transport,omitempty"`
 	Region     string     `json:"region,omitempty"` // country name, filled in by the console
 	RemoteAddr string     `json:"remote_addr,omitempty"`
 	LastSeen   *time.Time `json:"last_seen,omitempty"`
@@ -88,15 +92,16 @@ type Node struct {
 
 // TunnelRequest creates or updates a tunnel.
 type TunnelRequest struct {
-	Name       string   `json:"name"`
-	NodeID     string   `json:"node_id"`
-	Type       string   `json:"type"`
-	Local      string   `json:"local"`
+	Name            string   `json:"name"`
+	NodeID          string   `json:"node_id"`
+	Type            string   `json:"type"`
+	Local           string   `json:"local"`
 	RemotePort      int      `json:"remote_port"`
+	RemotePortEnd   int      `json:"remote_port_end,omitempty"`
 	ClearRemotePort bool     `json:"clear_remote_port,omitempty"`
 	Hosts           []string `json:"hosts,omitempty"`
-	Enabled    *bool    `json:"enabled,omitempty"`
-	LeaseID    string   `json:"lease_id,omitempty"`
+	Enabled         *bool    `json:"enabled,omitempty"`
+	LeaseID         string   `json:"lease_id,omitempty"`
 	// BandwidthKB caps each direction of the tunnel in kilobytes per second.
 	// nil leaves the value unchanged, 0 explicitly removes the limit.
 	BandwidthKB *int `json:"bandwidth_kb,omitempty"`
@@ -105,17 +110,20 @@ type TunnelRequest struct {
 	QuotaMB *int64 `json:"quota_mb,omitempty"`
 }
 
-// AllocateRequest asks for a free remote port.
+// AllocateRequest asks for a free remote port or contiguous port range.
 type AllocateRequest struct {
 	TunnelID string `json:"tunnel_id,omitempty"`
 	// Network selects the port space: "tcp" (default, also for http tunnels)
 	// or "udp". TCP and UDP ports are independent, like on a normal host.
 	Network string `json:"network,omitempty"`
+	// Count requests a contiguous range of Count ports (default 1, max 100).
+	Count int `json:"count,omitempty"`
 }
 
-// AllocateResponse carries a short lived port reservation.
+// AllocateResponse carries a short lived port or port-range reservation.
 type AllocateResponse struct {
 	Port      int       `json:"port"`
+	PortEnd   int       `json:"port_end,omitempty"`
 	LeaseID   string    `json:"lease_id"`
 	ExpiresAt time.Time `json:"expires_at"`
 }
@@ -190,10 +198,19 @@ type APIKeyResponse struct {
 	Key string `json:"key"`
 }
 
+// PortConflict describes one conflicting port inside a requested range.
+type PortConflict struct {
+	Port   int    `json:"port"`
+	Reason string `json:"reason"`
+}
+
 // Error is the uniform error body.
 type Error struct {
-	Error string `json:"error"`
-	Code  string `json:"code,omitempty"`
+	Error          string         `json:"error"`
+	Code           string         `json:"code,omitempty"`
+	Conflicts      []PortConflict `json:"conflicts,omitempty"`
+	SuggestedStart int            `json:"suggested_start,omitempty"`
+	SuggestedEnd   int            `json:"suggested_end,omitempty"`
 }
 
 // Event is pushed over server sent events.

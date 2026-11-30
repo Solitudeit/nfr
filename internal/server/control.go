@@ -94,10 +94,11 @@ func (s *Server) SubscribeEvents() (<-chan api.Event, func()) {
 	return s.hub.subscribe()
 }
 
-// agentSession is one live control connection.
+// agentSession is one live control connection (QUIC or TLS/TCP yamux).
 type agentSession struct {
 	nodeID    string
-	sess      *yamux.Session
+	sess      transport.MuxSession
+	transport string // "quic" | "tcp"
 	send      chan *proto.Frame
 	done      chan struct{}
 	remote    string
@@ -109,6 +110,10 @@ type agentSession struct {
 	probeSem      chan struct{}
 	probes        map[string]chan probeReply
 	probeInflight map[string]*inflightProbe
+
+	udpFlowsMu   sync.Mutex
+	udpFlows     map[uint32]*udpDgramFlow
+	udpFlowByKey map[string]*udpDgramFlow
 }
 
 func (a *agentSession) close() {
@@ -173,33 +178,59 @@ func yamuxConfig() *yamux.Config {
 	return transport.YamuxConfig()
 }
 
-// serveAgentConn upgrades a TLS connection to a yamux session and runs the
-// first stream's handshake: either a join request or a control session.
+// flushAndCloseSession writes an optional terminal control frame, half-closes
+// the stream, and on QUIC briefly waits for the peer to consume it before
+// sending CONNECTION_CLOSE (which otherwise aborts unacknowledged STREAM data).
+func flushAndCloseSession(sess transport.MuxSession, ctrl net.Conn, f *proto.Frame) {
+	if ctrl != nil {
+		if f != nil {
+			_ = ctrl.SetWriteDeadline(time.Now().Add(5 * time.Second))
+			_ = proto.WriteFrame(ctrl, f)
+		}
+		halfClose(ctrl)
+		if sess != nil && sess.Transport() == transport.TransportQUIC {
+			_ = ctrl.SetReadDeadline(time.Now().Add(300 * time.Millisecond))
+			var b [1]byte
+			_, _ = ctrl.Read(b[:])
+		}
+	}
+	if sess != nil {
+		_ = sess.Close()
+	}
+}
+
+// serveAgentConn upgrades a TLS/TCP connection to a yamux session and hands it
+// to serveAgentSession.
 func (s *Server) serveAgentConn(tc *tls.Conn) {
 	sess, err := yamux.Server(tc, yamuxConfig())
 	if err != nil {
 		tc.Close()
 		return
 	}
+	s.serveAgentSession(transport.NewYamuxSession(sess))
+}
+
+// serveAgentSession runs the first stream's handshake (join or control) over
+// either a QUIC or TLS/TCP yamux multiplexed session.
+func (s *Server) serveAgentSession(sess transport.MuxSession) {
 	ctrl, err := sess.Accept()
 	if err != nil {
-		sess.Close()
+		_ = sess.Close()
 		return
 	}
 	_ = ctrl.SetReadDeadline(time.Now().Add(15 * time.Second))
 	f, err := proto.ReadFrame(ctrl)
 	if err != nil {
-		sess.Close()
+		_ = sess.Close()
 		return
 	}
 	switch f.Type {
 	case proto.TypeJoin:
-		s.handleJoin(tc, sess, ctrl, f)
+		s.handleJoin(sess, ctrl, f)
 	case proto.TypeHello:
-		s.handleControl(tc, sess, ctrl, f)
+		s.handleControl(sess, ctrl, f)
 	default:
-		_ = proto.WriteFrame(ctrl, &proto.Frame{Type: proto.TypeError, Message: "expected hello"})
-		sess.Close()
+		flushAndCloseSession(sess, ctrl, &proto.Frame{Type: proto.TypeError, Message: "expected hello"})
 	}
 }
 
@@ -250,11 +281,10 @@ func (s *Server) joinFailed(ip string) {
 	}
 }
 
-func (s *Server) handleJoin(tc *tls.Conn, sess *yamux.Session, ctrl net.Conn, f *proto.Frame) {
-	defer sess.Close()
-	ip := remoteIP(tc.RemoteAddr())
+func (s *Server) handleJoin(sess transport.MuxSession, ctrl net.Conn, f *proto.Frame) {
+	ip := remoteIP(sess.RemoteAddr())
 	if !s.joinAllowed(ip) {
-		_ = proto.WriteFrame(ctrl, &proto.Frame{Type: proto.TypeError, Message: "too many attempts, try later"})
+		flushAndCloseSession(sess, ctrl, &proto.Frame{Type: proto.TypeError, Message: "too many attempts, try later"})
 		return
 	}
 	code := auth.NormalizeJoinCode(f.Code)
@@ -312,7 +342,7 @@ func (s *Server) handleJoin(tc *tls.Conn, sess *yamux.Session, ctrl net.Conn, f 
 	})
 	if err != nil {
 		s.joinFailed(ip)
-		_ = proto.WriteFrame(ctrl, &proto.Frame{Type: proto.TypeError, Message: errMsg})
+		flushAndCloseSession(sess, ctrl, &proto.Frame{Type: proto.TypeError, Message: errMsg})
 		return
 	}
 	s.lg.Info("node joined", "node", name, "id", nodeID, "remote", ip)
@@ -321,7 +351,7 @@ func (s *Server) handleJoin(tc *tls.Conn, sess *yamux.Session, ctrl net.Conn, f 
 		s.reconcile()
 		s.hub.publish(api.Event{Type: "tunnel-bound", At: now, Message: bound, OwnerID: ownerID})
 	}
-	_ = proto.WriteFrame(ctrl, &proto.Frame{
+	flushAndCloseSession(sess, ctrl, &proto.Frame{
 		Type:    proto.TypeWelcome,
 		NodeID:  nodeID,
 		Token:   token,
@@ -329,8 +359,8 @@ func (s *Server) handleJoin(tc *tls.Conn, sess *yamux.Session, ctrl net.Conn, f 
 	})
 }
 
-func (s *Server) handleControl(tc *tls.Conn, sess *yamux.Session, ctrl net.Conn, hello *proto.Frame) {
-	ip := remoteIP(tc.RemoteAddr())
+func (s *Server) handleControl(sess transport.MuxSession, ctrl net.Conn, hello *proto.Frame) {
+	ip := remoteIP(sess.RemoteAddr())
 	var node store.Node
 	var found bool
 	var handshakeRTT int64
@@ -338,8 +368,7 @@ func (s *Server) handleControl(tc *tls.Conn, sess *yamux.Session, ctrl net.Conn,
 
 	if usingSharedToken {
 		if !s.joinAllowed(ip) {
-			_ = proto.WriteFrame(ctrl, &proto.Frame{Type: proto.TypeError, Message: "too many attempts, try later"})
-			sess.Close()
+			flushAndCloseSession(sess, ctrl, &proto.Frame{Type: proto.TypeError, Message: "too many attempts, try later"})
 			return
 		}
 		type tokenCandidate struct {
@@ -364,8 +393,7 @@ func (s *Server) handleControl(tc *tls.Conn, sess *yamux.Session, ctrl net.Conn,
 			}
 		}
 		if len(candidates) == 0 {
-			_ = proto.WriteFrame(ctrl, &proto.Frame{Type: proto.TypeError, Message: "server has no auth_token configured"})
-			sess.Close()
+			flushAndCloseSession(sess, ctrl, &proto.Frame{Type: proto.TypeError, Message: "server has no auth_token configured"})
 			return
 		}
 		nonce := auth.RandomBytes(32)
@@ -378,8 +406,7 @@ func (s *Server) handleControl(tc *tls.Conn, sess *yamux.Session, ctrl net.Conn,
 		authFrame, err := proto.ReadFrame(ctrl)
 		if err != nil || authFrame.Type != proto.TypeAuth {
 			s.joinFailed(ip)
-			_ = proto.WriteFrame(ctrl, &proto.Frame{Type: proto.TypeError, Message: "authentication failed: invalid auth_token"})
-			sess.Close()
+			flushAndCloseSession(sess, ctrl, &proto.Frame{Type: proto.TypeError, Message: "authentication failed: invalid auth_token"})
 			return
 		}
 		handshakeRTT = time.Since(challengeAt).Milliseconds()
@@ -395,13 +422,11 @@ func (s *Server) handleControl(tc *tls.Conn, sess *yamux.Session, ctrl net.Conn,
 		}
 		if matched == nil {
 			s.joinFailed(ip)
-			_ = proto.WriteFrame(ctrl, &proto.Frame{Type: proto.TypeError, Message: "authentication failed: invalid auth_token"})
-			sess.Close()
+			flushAndCloseSession(sess, ctrl, &proto.Frame{Type: proto.TypeError, Message: "authentication failed: invalid auth_token"})
 			return
 		}
 		if matched.disabled {
-			_ = proto.WriteFrame(ctrl, &proto.Frame{Type: proto.TypeError, Message: "账号已被停用，请联系管理员"})
-			sess.Close()
+			flushAndCloseSession(sess, ctrl, &proto.Frame{Type: proto.TypeError, Message: "账号已被停用，请联系管理员"})
 			return
 		}
 		_ = ctrl.SetReadDeadline(time.Time{})
@@ -507,8 +532,7 @@ func (s *Server) handleControl(tc *tls.Conn, sess *yamux.Session, ctrl net.Conn,
 			}
 			return nil
 		}); err != nil {
-			_ = proto.WriteFrame(ctrl, &proto.Frame{Type: proto.TypeError, Message: err.Error()})
-			sess.Close()
+			flushAndCloseSession(sess, ctrl, &proto.Frame{Type: proto.TypeError, Message: err.Error()})
 			return
 		}
 		if created {
@@ -521,8 +545,7 @@ func (s *Server) handleControl(tc *tls.Conn, sess *yamux.Session, ctrl net.Conn,
 		}
 	} else {
 		if !s.joinAllowed(ip) {
-			_ = proto.WriteFrame(ctrl, &proto.Frame{Type: proto.TypeError, Message: "too many attempts, try later"})
-			sess.Close()
+			flushAndCloseSession(sess, ctrl, &proto.Frame{Type: proto.TypeError, Message: "too many attempts, try later"})
 			return
 		}
 		var ownerDisabled bool
@@ -536,13 +559,11 @@ func (s *Server) handleControl(tc *tls.Conn, sess *yamux.Session, ctrl net.Conn,
 			return nil
 		})
 		if !found || node.TokenHash == "" {
-			_ = proto.WriteFrame(ctrl, &proto.Frame{Type: proto.TypeError, Message: "unknown node; configure auth_token in client.toml / client.yaml or re-join"})
-			sess.Close()
+			flushAndCloseSession(sess, ctrl, &proto.Frame{Type: proto.TypeError, Message: "unknown node; configure auth_token in client.toml / client.yaml or re-join"})
 			return
 		}
 		if ownerDisabled {
-			_ = proto.WriteFrame(ctrl, &proto.Frame{Type: proto.TypeError, Message: "账号已被停用，请联系管理员"})
-			sess.Close()
+			flushAndCloseSession(sess, ctrl, &proto.Frame{Type: proto.TypeError, Message: "账号已被停用，请联系管理员"})
 			return
 		}
 		nonce := auth.RandomBytes(32)
@@ -555,8 +576,7 @@ func (s *Server) handleControl(tc *tls.Conn, sess *yamux.Session, ctrl net.Conn,
 		authFrame, err := proto.ReadFrame(ctrl)
 		if err != nil || authFrame.Type != proto.TypeAuth || !auth.CheckMAC(node.TokenHash, nonce, authFrame.MAC) {
 			s.joinFailed(ip)
-			_ = proto.WriteFrame(ctrl, &proto.Frame{Type: proto.TypeError, Message: "authentication failed"})
-			sess.Close()
+			flushAndCloseSession(sess, ctrl, &proto.Frame{Type: proto.TypeError, Message: "authentication failed"})
 			return
 		}
 		handshakeRTT = time.Since(challengeAt).Milliseconds()
@@ -572,8 +592,7 @@ func (s *Server) handleControl(tc *tls.Conn, sess *yamux.Session, ctrl net.Conn,
 	if !usingSharedToken && len(hello.Proxies) > 0 {
 		if err := s.syncDeclarativeProxies(node.ID, hello.Proxies, false); err != nil {
 			s.lg.Warn("bind client proxies failed", "node", node.Name, "err", err)
-			_ = proto.WriteFrame(ctrl, &proto.Frame{Type: proto.TypeError, Message: err.Error()})
-			sess.Close()
+			flushAndCloseSession(sess, ctrl, &proto.Frame{Type: proto.TypeError, Message: err.Error()})
 			return
 		}
 	}
@@ -592,6 +611,7 @@ func (s *Server) handleControl(tc *tls.Conn, sess *yamux.Session, ctrl net.Conn,
 	a := &agentSession{
 		nodeID:        node.ID,
 		sess:          sess,
+		transport:     sess.Transport(),
 		send:          make(chan *proto.Frame, 64),
 		done:          make(chan struct{}),
 		remote:        ip,
@@ -599,15 +619,21 @@ func (s *Server) handleControl(tc *tls.Conn, sess *yamux.Session, ctrl net.Conn,
 		probeSem:      make(chan struct{}, probeMaxPerNode),
 		probes:        make(map[string]chan probeReply),
 		probeInflight: make(map[string]*inflightProbe),
+		udpFlows:      make(map[uint32]*udpDgramFlow),
+		udpFlowByKey:  make(map[string]*udpDgramFlow),
 	}
 	if handshakeRTT > 0 && handshakeRTT <= 60_000 {
 		a.rttMs.Store(handshakeRTT)
 	}
 	s.setSession(node.ID, a)
 	defer func() {
+		a.closeAllUDPFlows()
 		s.dropSession(node.ID, a)
 		a.close()
 	}()
+	if sess.SupportsDatagrams() {
+		go s.readAgentDatagrams(a)
+	}
 
 	now := time.Now().UTC()
 	_ = s.st.Update(func(storeState *store.State) error {
@@ -638,9 +664,13 @@ func (s *Server) handleControl(tc *tls.Conn, sess *yamux.Session, ctrl net.Conn,
 				}
 				_ = ctrl.SetWriteDeadline(time.Time{})
 				if f.Type == proto.TypeKick {
-					// Give the TCP stack a brief moment to flush the kick frame
-					// before tearing down the yamux session.
-					time.Sleep(30 * time.Millisecond)
+					// Half-close and give the client a brief window to consume
+					// the kick frame before tearing down the QUIC/yamux session.
+					halfClose(ctrl)
+					select {
+					case <-a.done:
+					case <-time.After(150 * time.Millisecond):
+					}
 					a.close()
 					return
 				}
@@ -761,9 +791,13 @@ func (s *Server) configFrame(nodeID string, rev uint64, tunnels []store.Tunnel) 
 		if t.Type == store.TunnelHTTP && len(t.Hosts) > 0 {
 			pub = "http://" + t.Hosts[0]
 		} else if t.RemotePort > 0 {
-			addr := fmt.Sprintf(":%d", t.RemotePort)
+			portLabel := fmt.Sprintf("%d", t.RemotePort)
+			if t.IsPortRange() {
+				portLabel = fmt.Sprintf("%d-%d", t.RemotePort, t.PortEnd())
+			}
+			addr := ":" + portLabel
 			if host != "" {
-				addr = net.JoinHostPort(host, fmt.Sprintf("%d", t.RemotePort))
+				addr = host + ":" + portLabel
 			}
 			if t.Type == store.TunnelHTTP {
 				pub = "http://" + addr
@@ -772,11 +806,12 @@ func (s *Server) configFrame(nodeID string, rev uint64, tunnels []store.Tunnel) 
 			}
 		}
 		specs = append(specs, proto.TunnelSpec{
-			ID:         t.ID,
-			Name:       t.Name,
-			Type:       t.Type,
-			Local:      t.Local,
-			PublicAddr: pub,
+			ID:            t.ID,
+			Name:          t.Name,
+			Type:          t.Type,
+			Local:         t.Local,
+			PublicAddr:    pub,
+			RemotePortEnd: t.RemotePortEnd,
 		})
 	}
 	return &proto.Frame{Type: proto.TypeConfig, NodeID: nodeID, Revision: rev, Tunnels: specs, TS: time.Now().Unix()}

@@ -144,3 +144,43 @@ func TestCoalescedSingleWriteFraming(t *testing.T) {
 		t.Fatalf("ReadStreamHeader after coalesced write = (%+v, %v)", h, err)
 	}
 }
+
+func TestUDPDatagramCodecRoundTrip(t *testing.T) {
+	payload := []byte("hello-quic-udp-datagram")
+	pkt, err := EncodeUDPDatagram(nil, UDPDatagram{
+		TunnelID:   "tun42",
+		TargetPort: 25565,
+		FlowID:     998877,
+		Payload:    payload,
+	})
+	if err != nil {
+		t.Fatalf("EncodeUDPDatagram: %v", err)
+	}
+	got, err := DecodeUDPDatagram(pkt)
+	if err != nil {
+		t.Fatalf("DecodeUDPDatagram: %v", err)
+	}
+	if got.TunnelID != "tun42" || got.TargetPort != 25565 || got.FlowID != 998877 || !bytes.Equal(got.Payload, payload) {
+		t.Fatalf("datagram mismatch: %+v", got)
+	}
+
+	// Empty payload & port 0 are valid.
+	pkt2, err := EncodeUDPDatagram(nil, UDPDatagram{TunnelID: "t", TargetPort: 0, FlowID: 1})
+	if err != nil {
+		t.Fatalf("EncodeUDPDatagram empty: %v", err)
+	}
+	got2, err := DecodeUDPDatagram(pkt2)
+	if err != nil || got2.TunnelID != "t" || got2.TargetPort != 0 || got2.FlowID != 1 || len(got2.Payload) != 0 {
+		t.Fatalf("empty datagram mismatch: %+v, err=%v", got2, err)
+	}
+
+	// Reject truncated and bad-version packets.
+	if _, err := DecodeUDPDatagram([]byte{1, 2}); err == nil {
+		t.Fatal("expected error for truncated datagram")
+	}
+	bad := append([]byte(nil), pkt...)
+	bad[0] = 99
+	if _, err := DecodeUDPDatagram(bad); err == nil {
+		t.Fatal("expected error for unsupported datagram version")
+	}
+}
