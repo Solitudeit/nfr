@@ -194,7 +194,7 @@ func ListenQUIC(addr string, tlsCfg *tls.Config) (*quic.Listener, *quic.Transpor
 
 // DialQUIC connects to a QUIC server on addr over a tuned UDP socket.
 func DialQUIC(ctx context.Context, addr string, tlsCfg *tls.Config) (*QUICSession, error) {
-	uaddr, err := net.ResolveUDPAddr("udp", addr)
+	uaddr, err := ResolveUDPAddrContext(ctx, addr)
 	if err != nil {
 		return nil, err
 	}

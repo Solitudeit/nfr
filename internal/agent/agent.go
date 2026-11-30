@@ -389,7 +389,7 @@ func (a *Agent) dialMux(ctx context.Context, addr string, tlsCfg *tls.Config) (t
 
 	dialTCPOnce := func(dctx context.Context) (transport.MuxSession, error) {
 		dialer := &net.Dialer{Timeout: 15 * time.Second, KeepAlive: 30 * time.Second}
-		raw, err := dialer.DialContext(dctx, "tcp", addr)
+		raw, err := transport.DialTCPWithDNSFallback(dctx, dialer, addr)
 		if err != nil {
 			return nil, err
 		}

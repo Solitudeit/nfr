@@ -53,6 +53,7 @@ Environment variables (Docker / zero-file startup):
   NFR_NAME        node display name (default: hostname)
   NFR_PIN         server certificate SHA-256 fingerprint (required unless NFR_CA=true)
   NFR_CA          set "true" if server uses ACME / public CA cert
+  NFR_DNS         optional custom DNS servers (e.g. 223.5.5.5:53,1.1.1.1:53)
   NFR_UP_TOKEN    one-click launch token (alternative to passing it on CLI)
 
 Typical use:
@@ -66,6 +67,7 @@ Documentation: https://github.com/Solitudeit/nfr
 
 // RunClient is the entry point of the nfrc binary.
 func RunClient(args []string) {
+	transport.InstallDNSFallback()
 	if len(args) > 0 {
 		switch args[0] {
 		case "up":
@@ -508,7 +510,7 @@ func certLabel(caMode bool, pin string) string {
 func joinOverTLS(ctx context.Context, addr, pin string, caMode bool, code, name string) (proto.Frame, error) {
 	var out proto.Frame
 	dialer := &net.Dialer{Timeout: 12 * time.Second}
-	raw, err := dialer.DialContext(ctx, "tcp", addr)
+	raw, err := transport.DialTCPWithDNSFallback(ctx, dialer, addr)
 	if err != nil {
 		return out, err
 	}

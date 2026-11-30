@@ -429,7 +429,8 @@ func TestKernelQUICDatagramAndTCPFallback(t *testing.T) {
 		gotTransport := ""
 		for time.Now().Before(deadline) {
 			tuns := s.Tunnels()
-			if len(tuns) == 1 && tuns[0].Online && tuns[0].Transport == wantTransport {
+			_, routeReady := ag.Local(tun.ID)
+			if len(tuns) == 1 && tuns[0].Online && tuns[0].Transport == wantTransport && routeReady {
 				gotTransport = tuns[0].Transport
 				break
 			}

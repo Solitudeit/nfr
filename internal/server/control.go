@@ -188,11 +188,12 @@ func flushAndCloseSession(sess transport.MuxSession, ctrl net.Conn, f *proto.Fra
 			_ = proto.WriteFrame(ctrl, f)
 		}
 		halfClose(ctrl)
-		if sess != nil && sess.Transport() == transport.TransportQUIC {
-			_ = ctrl.SetReadDeadline(time.Now().Add(300 * time.Millisecond))
-			var b [1]byte
-			_, _ = ctrl.Read(b[:])
-		}
+		// Wait briefly for the peer to consume the terminal frame and close its
+		// side before sending QUIC CONNECTION_CLOSE / yamux GoAway (returns in
+		// <1ms on localhost / 1 RTT on WAN).
+		_ = ctrl.SetReadDeadline(time.Now().Add(300 * time.Millisecond))
+		var b [1]byte
+		_, _ = ctrl.Read(b[:])
 	}
 	if sess != nil {
 		_ = sess.Close()
