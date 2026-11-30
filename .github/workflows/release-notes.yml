@@ -60,3 +60,60 @@ jobs:
                   presp.read()
               print(f"updated release notes for {tag} (id={rel['id']})")
           PY
+      - name: Sync notes into version-manifest/version.json
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          python3 - <<'PY'
+          import json, os, pathlib, urllib.request
+
+          repo = os.environ["REPO"]
+          try:
+              req = urllib.request.Request(
+                  f"https://raw.githubusercontent.com/{repo}/version-manifest/version.json",
+                  headers={"User-Agent": "nfr-release-notes-sync"},
+              )
+              with urllib.request.urlopen(req, timeout=15) as r:
+                  manifest = json.loads(r.read().decode())
+          except Exception as e:
+              print(f"skip manifest sync: cannot load version.json ({e})")
+              raise SystemExit(0)
+
+          changed = False
+          for channel in ("preview", "stable"):
+              entry = manifest.get(channel)
+              if not isinstance(entry, dict):
+                  continue
+              ver = str(entry.get("version", "")).strip()
+              if not ver:
+                  continue
+              notes_path = pathlib.Path(f".github/release-notes/{ver}.md")
+              if not notes_path.exists():
+                  continue
+              notes = notes_path.read_text(encoding="utf-8").strip()
+              if (entry.get("notes") or "").strip() != notes:
+                  entry["notes"] = notes
+                  changed = True
+                  print(f"updated {channel} notes for {ver}")
+
+          if not changed:
+              print("version.json notes already up to date")
+              raise SystemExit(0)
+
+          out = pathlib.Path("/tmp/nfr-version-manifest-sync")
+          out.mkdir(parents=True, exist_ok=True)
+          (out / "version.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+          (out / ".changed").write_text("1", encoding="utf-8")
+          PY
+
+          if [ -f /tmp/nfr-version-manifest-sync/.changed ]; then
+            rm -f /tmp/nfr-version-manifest-sync/.changed
+            git config --global user.name "github-actions[bot]"
+            git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            cd /tmp/nfr-version-manifest-sync
+            git init -b version-manifest
+            git add version.json
+            git commit -m "chore(manifest): sync release notes into version.json"
+            git push --force "https://x-access-token:${GH_TOKEN}@github.com/${REPO}.git" version-manifest:version-manifest
+          fi
