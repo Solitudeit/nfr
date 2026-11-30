@@ -79,7 +79,8 @@ async function handleSubmit() {
     <div class="nfr-card login-card">
       <div class="login-brand">
         <div class="login-mark">
-          <img src="/logo.png" alt="NFR Logo" class="login-logo-img" />
+          <img v-if="themeStore.isDark" src="/logo-dark.png" alt="NFR Logo" class="login-logo-img" />
+          <img v-else src="/logo.png" alt="NFR Logo" class="login-logo-img" />
         </div>
         <div>
           <h1 class="login-title">NFR 控制台</h1>
@@ -192,15 +193,18 @@ async function handleSubmit() {
 .login-mark {
   width: 44px;
   height: 44px;
-  border-radius: 10px;
-  background: #ffffff;
-  border: 1px solid var(--nfr-border);
+  border-radius: 11px;
+  background: var(--nfr-logo-bg);
+  border: 1px solid var(--nfr-logo-border);
   padding: 4px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
   overflow: hidden;
+  transition:
+    background-color var(--nfr-dur-base) var(--nfr-ease-out),
+    border-color var(--nfr-dur-base) var(--nfr-ease-out);
 }
 
 .login-logo-img {

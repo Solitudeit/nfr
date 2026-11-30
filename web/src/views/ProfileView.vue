@@ -21,6 +21,7 @@ import { apiRequest, apiUpload } from '@/api/client'
 import { useAuthStore } from '@/stores/auth'
 import type { UserProfile } from '@/types/api'
 import { copyToClipboard, formatBytes } from '@/utils/format'
+import ThemeStudio from '@/components/ThemeStudio.vue'
 
 const message = useMessage()
 const dialog = useDialog()
@@ -366,6 +367,12 @@ async function handleCopy(val?: string) {
             重置密钥
           </NButton>
         </div>
+      </section>
+
+      <!-- Appearance & Theme Studio (available to every user!) -->
+      <section class="nfr-card profile-section">
+        <h3 class="sec-title">外观与主题偏好</h3>
+        <ThemeStudio />
       </section>
     </template>
   </div>

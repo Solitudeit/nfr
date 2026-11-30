@@ -208,7 +208,8 @@ async function handleLogout() {
     >
       <div class="sider-brand" :class="{ collapsed }">
         <div class="brand-mark">
-          <img src="/logo.png" alt="NFR" class="brand-logo-img" />
+          <img v-if="themeStore.isDark" src="/logo-dark.png" alt="NFR" class="brand-logo-img" />
+          <img v-else src="/logo.png" alt="NFR" class="brand-logo-img" />
         </div>
         <div v-if="!collapsed" class="brand-text">
           <div class="brand-name">NFR 控制台</div>
@@ -232,7 +233,8 @@ async function handleLogout() {
         <header class="header-inner">
           <div class="header-left">
             <span v-if="!isDesktop" class="brand-mark small">
-              <img src="/logo.png" alt="NFR" class="brand-logo-img" />
+              <img v-if="themeStore.isDark" src="/logo-dark.png" alt="NFR" class="brand-logo-img" />
+              <img v-else src="/logo.png" alt="NFR" class="brand-logo-img" />
             </span>
             <Transition name="nfr-title" mode="out-in">
               <span :key="pageTitle" class="header-title">{{ pageTitle }}</span>
@@ -291,7 +293,10 @@ async function handleLogout() {
       <NLayoutContent class="app-content" :class="{ 'has-bottom-nav': !isDesktop }">
         <main class="content-container">
           <router-view v-slot="{ Component, route: currentRoute }">
-            <Transition name="nfr-page" mode="out-in">
+            <Transition
+              :name="themeStore.pageTransition === 'fade' ? 'nfr-page-fade' : 'nfr-page'"
+              mode="out-in"
+            >
               <component :is="Component" :key="currentRoute.path" />
             </Transition>
           </router-view>
@@ -299,10 +304,11 @@ async function handleLogout() {
       </NLayoutContent>
     </NLayout>
 
-    <!-- Restrained Liquid Glass Floating Capsule Dock (fixed symmetric 4 tabs) -->
+    <!-- Frosted Glass Mobile Navigation (Floating Capsule Dock / Classic Docked Bar) -->
     <nav
       v-if="!isDesktop"
       class="mobile-bottom-nav"
+      :class="{ docked: !themeStore.floatingDock }"
       :style="{
         gridTemplateColumns: `repeat(${bottomNavItems.length}, minmax(0, 1fr))`,
         '--dock-count': String(bottomNavItems.length),
@@ -385,14 +391,17 @@ async function handleLogout() {
   width: 32px;
   height: 32px;
   border-radius: 9px;
-  background: #ffffff;
-  border: 1px solid var(--nfr-border);
+  background: var(--nfr-logo-bg);
+  border: 1px solid var(--nfr-logo-border);
   padding: 3px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
   overflow: hidden;
+  transition:
+    background-color var(--nfr-dur-base) var(--nfr-ease-out),
+    border-color var(--nfr-dur-base) var(--nfr-ease-out);
 }
 
 .brand-mark.small {
@@ -434,7 +443,7 @@ async function handleLogout() {
   background: var(--nfr-canvas);
 }
 
-/* Frosted Liquid Glass Sticky Header */
+/* Frosted Glass Sticky Header with subtle micro-grain */
 .app-header {
   position: sticky;
   top: 0;
@@ -442,10 +451,21 @@ async function handleLogout() {
   height: 56px;
   padding: 0 24px;
   background: var(--nfr-glass-bg) !important;
-  backdrop-filter: blur(var(--nfr-glass-blur)) saturate(var(--nfr-glass-sat));
-  -webkit-backdrop-filter: blur(var(--nfr-glass-blur)) saturate(var(--nfr-glass-sat));
+  backdrop-filter: blur(var(--nfr-glass-blur)) saturate(var(--nfr-glass-sat))
+    brightness(var(--nfr-liquid-brightness));
+  -webkit-backdrop-filter: blur(var(--nfr-glass-blur)) saturate(var(--nfr-glass-sat))
+    brightness(var(--nfr-liquid-brightness));
   border-bottom: 1px solid var(--nfr-glass-border) !important;
-  box-shadow: inset 0 -1px 0 transparent;
+  box-shadow: inset 0 -1px 0 var(--nfr-glass-outer-stroke);
+}
+
+.app-header::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background-image: var(--nfr-frost-grain);
+  opacity: var(--nfr-frost-grain-opacity);
+  pointer-events: none;
 }
 
 .app-header.mobile {
@@ -612,7 +632,7 @@ async function handleLogout() {
   padding: 16px 14px calc(98px + env(safe-area-inset-bottom));
 }
 
-/* Floating Liquid Glass Capsule Dock (Mobile / Tablet) */
+/* Frosted Glass Floating Capsule Dock / Classic Docked Bar */
 .mobile-bottom-nav {
   position: fixed;
   left: 50%;
@@ -625,12 +645,48 @@ async function handleLogout() {
   padding: 5px;
   border-radius: 999px;
   background: var(--nfr-glass-bg-pill);
-  backdrop-filter: blur(22px) saturate(var(--nfr-glass-sat));
-  -webkit-backdrop-filter: blur(22px) saturate(var(--nfr-glass-sat));
+  backdrop-filter: blur(var(--nfr-glass-blur)) saturate(var(--nfr-glass-sat))
+    brightness(var(--nfr-liquid-brightness));
+  -webkit-backdrop-filter: blur(var(--nfr-glass-blur)) saturate(var(--nfr-glass-sat))
+    brightness(var(--nfr-liquid-brightness));
   border: 1px solid var(--nfr-glass-border);
   box-shadow:
     inset 0 1px 0 var(--nfr-glass-highlight),
+    0 0 0 0.5px var(--nfr-glass-outer-stroke),
     var(--nfr-glass-dock-shadow);
+  overflow: hidden;
+}
+
+.mobile-bottom-nav::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background-image: var(--nfr-frost-grain);
+  opacity: var(--nfr-frost-grain-opacity);
+  pointer-events: none;
+}
+
+.mobile-bottom-nav.docked {
+  left: 0;
+  right: 0;
+  bottom: 0;
+  width: 100%;
+  transform: none;
+  border-radius: 0;
+  border-left: none;
+  border-right: none;
+  border-bottom: none;
+  padding: 6px 8px calc(6px + env(safe-area-inset-bottom));
+  box-shadow: 0 -4px 18px -6px rgba(15, 23, 42, 0.08);
+}
+
+.mobile-bottom-nav.docked .dock-slider {
+  top: 6px;
+  bottom: calc(6px + env(safe-area-inset-bottom));
+  left: 8px;
+  width: calc((100% - 16px) / var(--dock-count, 4));
+  border-radius: 12px;
 }
 
 .dock-slider {

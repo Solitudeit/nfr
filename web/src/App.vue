@@ -23,7 +23,10 @@ const themeStore = useThemeStore()
     <NMessageProvider placement="top">
       <NDialogProvider>
         <router-view v-slot="{ Component }">
-          <Transition name="nfr-page" mode="out-in">
+          <Transition
+            :name="themeStore.pageTransition === 'fade' ? 'nfr-page-fade' : 'nfr-page'"
+            mode="out-in"
+          >
             <component :is="Component" />
           </Transition>
         </router-view>

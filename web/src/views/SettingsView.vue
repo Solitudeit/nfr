@@ -34,8 +34,9 @@ import {
 import { apiRequest } from '@/api/client'
 import { useAuthStore } from '@/stores/auth'
 import { useDashboardStore } from '@/stores/dashboard'
-import { PRIMARY_PRESETS, useThemeStore } from '@/stores/theme'
+import { useThemeStore } from '@/stores/theme'
 import { useUpdateStore } from '@/stores/update'
+import ThemeStudio from '@/components/ThemeStudio.vue'
 import type {
   DBSetupResponse,
   DBStatus,
@@ -842,37 +843,7 @@ async function handleLogout() {
         <!-- Tab 5: Appearance -->
         <NTabPane name="appearance" tab="外观偏好">
           <div class="tab-body">
-            <div class="pref-row">
-              <div>
-                <div class="sub-title">深色模式</div>
-                <div class="sub-desc">默认浅色，切换后浏览器将自动记住你上次的选择</div>
-              </div>
-              <NSwitch :value="themeStore.isDark" @update:value="themeStore.setDark" />
-            </div>
-
-            <div class="divider" />
-
-            <div class="sub-block">
-              <div class="sub-title">主题主色</div>
-              <div class="preset-grid">
-                <button
-                  v-for="preset in PRIMARY_PRESETS"
-                  :key="preset.key"
-                  type="button"
-                  class="preset-btn"
-                  :class="{ active: themeStore.primaryKey === preset.key }"
-                  @click="themeStore.setPrimary(preset.key)"
-                >
-                  <span
-                    class="preset-dot"
-                    :style="{
-                      backgroundColor: themeStore.isDark ? preset.dark.color : preset.light.color,
-                    }"
-                  />
-                  <span>{{ preset.label }}</span>
-                </button>
-              </div>
-            </div>
+            <ThemeStudio />
 
             <div class="divider" />
 

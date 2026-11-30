@@ -4,43 +4,47 @@
   --nfr-primary-soft: rgba(24, 24, 27, 0.08);
 
   /* Four-level clean content surfaces (page -> card -> block -> inset) */
-  --nfr-canvas: #f6f7f9;
+  --nfr-canvas: #f5f6f9;
   --nfr-surface: #ffffff;
-  --nfr-subtle: #f1f3f6;
-  --nfr-inset: #e8ebf0;
+  --nfr-subtle: #eff1f5;
+  --nfr-inset: #e6e9f0;
   --nfr-border: rgba(24, 24, 27, 0.085);
   --nfr-text: #18181b;
   --nfr-text-secondary: #71717a;
 
-  /* Restrained Liquid Glass tokens — Light mode (prism_ui LiquidGlassStyle.menu translucency) */
-  --nfr-glass-bg: rgba(255, 255, 255, 0.64);
-  --nfr-glass-bg-strong: rgba(255, 255, 255, 0.74);
-  --nfr-glass-bg-pill: rgba(255, 255, 255, 0.64);
-  --nfr-liquid-menu-bg: linear-gradient(
-    155deg,
-    rgba(255, 255, 255, 0.72) 0%,
-    rgba(255, 255, 255, 0.54) 55%,
-    rgba(248, 250, 255, 0.66) 100%
-  );
-  --nfr-liquid-brightness: 1.06;
-  --nfr-glass-rim-hi: rgba(255, 255, 255, 0.96);
+  /* Logo badge frame (light keeps crisp white square badge) */
+  --nfr-logo-bg: #ffffff;
+  --nfr-logo-border: rgba(24, 24, 27, 0.09);
+
+  /* Inline micro-frosted grain (zero external network request, authentic frosted glass texture) */
+  --nfr-frost-grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120' viewBox='0 0 120 120'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.88' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='120' height='120' filter='url(%23n)' opacity='0.5'/%3E%3C/svg%3E");
+  --nfr-frost-grain-opacity: 0.036;
+
+  /* Authentic High-Transparency Frosted Glass — Light mode (standard) */
+  --nfr-glass-bg: rgba(255, 255, 255, 0.42);
+  --nfr-glass-bg-strong: rgba(255, 255, 255, 0.46);
+  --nfr-glass-bg-pill: rgba(255, 255, 255, 0.44);
+  --nfr-liquid-menu-bg: rgba(255, 255, 255, 0.44);
+  --nfr-liquid-brightness: 1.03;
+  --nfr-glass-blur: 26px;
+  --nfr-glass-sat: 165%;
+  --nfr-glass-rim-hi: rgba(255, 255, 255, 0.85);
   --nfr-glass-rim-mid: rgba(255, 255, 255, 0.42);
-  --nfr-glass-rim-lo: rgba(24, 24, 27, 0.08);
-  --nfr-glass-shadow-mask: rgba(15, 23, 42, 0.04);
-  --nfr-glass-drop-shadow: drop-shadow(0 14px 28px rgba(15, 23, 42, 0.16))
-    drop-shadow(0 3px 8px rgba(15, 23, 42, 0.07));
-  --nfr-glass-border: rgba(24, 24, 27, 0.085);
-  --nfr-glass-highlight: rgba(255, 255, 255, 0.96);
+  --nfr-glass-rim-lo: rgba(24, 24, 27, 0.09);
+  --nfr-glass-shadow-mask: rgba(15, 23, 42, 0.035);
+  --nfr-glass-drop-shadow: drop-shadow(0 14px 28px rgba(15, 23, 42, 0.14))
+    drop-shadow(0 3px 8px rgba(15, 23, 42, 0.06));
+  --nfr-glass-border: rgba(255, 255, 255, 0.62);
+  --nfr-glass-outer-stroke: rgba(24, 24, 27, 0.08);
+  --nfr-glass-highlight: rgba(255, 255, 255, 0.88);
   --nfr-glass-shadow:
-    0 16px 40px -12px rgba(15, 23, 42, 0.16),
-    0 4px 12px -4px rgba(15, 23, 42, 0.07);
+    0 14px 36px -10px rgba(15, 23, 42, 0.14),
+    0 3px 10px -3px rgba(15, 23, 42, 0.06);
   --nfr-glass-dock-shadow:
-    0 12px 32px -8px rgba(15, 23, 42, 0.16),
-    0 2px 10px -2px rgba(15, 23, 42, 0.07);
-  --nfr-glass-scrim: rgba(15, 23, 42, 0.24);
+    0 12px 30px -8px rgba(15, 23, 42, 0.15),
+    0 2px 8px -2px rgba(15, 23, 42, 0.06);
+  --nfr-glass-scrim: rgba(15, 23, 42, 0.22);
   --nfr-glass-pill-active: rgba(24, 24, 27, 0.085);
-  --nfr-glass-blur: 20px;
-  --nfr-glass-sat: 200%;
 
   --nfr-online-bg: rgba(22, 163, 74, 0.12);
   --nfr-online-text: #15803d;
@@ -55,7 +59,7 @@
   --nfr-font-sans: 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', sans-serif;
   --nfr-font-mono: ui-monospace, 'SFMono-Regular', 'Cascadia Code', Menlo, Consolas, monospace;
 
-  /* Spring & choreography motion tokens (inspired by FlClash / iOS Liquid Glass) */
+  /* Spring & choreography motion tokens */
   --nfr-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   --nfr-ease-spring: cubic-bezier(0.34, 1.32, 0.64, 1);
   --nfr-ease-spring-open: cubic-bezier(0.22, 1.16, 0.36, 1);
@@ -87,32 +91,34 @@ html.dark {
   --nfr-text: #fafafa;
   --nfr-text-secondary: #a1a1aa;
 
-  /* Restrained Liquid Glass tokens — Dark mode (prism_ui LiquidGlassStyle.menu translucency) */
-  --nfr-glass-bg: rgba(22, 25, 33, 0.62);
-  --nfr-glass-bg-strong: rgba(26, 30, 39, 0.72);
-  --nfr-glass-bg-pill: rgba(26, 30, 40, 0.64);
-  --nfr-liquid-menu-bg: linear-gradient(
-    155deg,
-    rgba(50, 56, 72, 0.68) 0%,
-    rgba(24, 28, 37, 0.56) 55%,
-    rgba(36, 41, 54, 0.66) 100%
-  );
-  --nfr-liquid-brightness: 1.14;
-  --nfr-glass-rim-hi: rgba(255, 255, 255, 0.36);
+  /* Logo badge frame (dark preserves rounded square badge with deep obsidian fill) */
+  --nfr-logo-bg: #171c26;
+  --nfr-logo-border: rgba(255, 255, 255, 0.13);
+
+  --nfr-frost-grain-opacity: 0.048;
+
+  /* Authentic High-Transparency Frosted Glass — Dark mode (standard) */
+  --nfr-glass-bg: rgba(22, 26, 35, 0.42);
+  --nfr-glass-bg-strong: rgba(24, 28, 38, 0.46);
+  --nfr-glass-bg-pill: rgba(24, 28, 38, 0.44);
+  --nfr-liquid-menu-bg: rgba(24, 28, 38, 0.44);
+  --nfr-liquid-brightness: 1.08;
+  --nfr-glass-rim-hi: rgba(255, 255, 255, 0.28);
   --nfr-glass-rim-mid: rgba(255, 255, 255, 0.14);
-  --nfr-glass-rim-lo: rgba(255, 255, 255, 0.05);
-  --nfr-glass-shadow-mask: rgba(0, 0, 0, 0.14);
-  --nfr-glass-drop-shadow: drop-shadow(0 18px 36px rgba(0, 0, 0, 0.56))
-    drop-shadow(0 4px 12px rgba(0, 0, 0, 0.34));
-  --nfr-glass-border: rgba(255, 255, 255, 0.13);
-  --nfr-glass-highlight: rgba(255, 255, 255, 0.22);
+  --nfr-glass-rim-lo: rgba(255, 255, 255, 0.06);
+  --nfr-glass-shadow-mask: rgba(0, 0, 0, 0.12);
+  --nfr-glass-drop-shadow: drop-shadow(0 16px 34px rgba(0, 0, 0, 0.54))
+    drop-shadow(0 4px 12px rgba(0, 0, 0, 0.3));
+  --nfr-glass-border: rgba(255, 255, 255, 0.14);
+  --nfr-glass-outer-stroke: rgba(255, 255, 255, 0.08);
+  --nfr-glass-highlight: rgba(255, 255, 255, 0.18);
   --nfr-glass-shadow:
-    0 20px 48px -12px rgba(0, 0, 0, 0.62),
-    0 4px 16px -4px rgba(0, 0, 0, 0.36);
+    0 18px 44px -10px rgba(0, 0, 0, 0.58),
+    0 4px 14px -4px rgba(0, 0, 0, 0.34);
   --nfr-glass-dock-shadow:
-    0 16px 38px -8px rgba(0, 0, 0, 0.66),
-    0 2px 10px -2px rgba(0, 0, 0, 0.4);
-  --nfr-glass-scrim: rgba(4, 6, 12, 0.54);
+    0 16px 36px -8px rgba(0, 0, 0, 0.62),
+    0 2px 10px -2px rgba(0, 0, 0, 0.38);
+  --nfr-glass-scrim: rgba(4, 6, 12, 0.5);
   --nfr-glass-pill-active: rgba(255, 255, 255, 0.12);
 
   --nfr-online-bg: rgba(34, 197, 94, 0.15);
@@ -129,6 +135,49 @@ html.dark {
     0 12px 30px -10px rgba(0, 0, 0, 0.58),
     0 2px 8px -2px rgba(0, 0, 0, 0.36);
   --nfr-shadow-btn: 0 6px 18px -6px rgba(0, 0, 0, 0.54);
+}
+
+/* OLED Pure Black Mode */
+html.dark.pure-black {
+  --nfr-canvas: #000000;
+  --nfr-surface: #0d0f14;
+  --nfr-subtle: #151821;
+  --nfr-inset: #1e222e;
+  --nfr-logo-bg: #121620;
+}
+
+/* Ultra Translucent Frosted Glass Mode */
+html[data-glass='ultra'] {
+  --nfr-glass-bg: rgba(255, 255, 255, 0.28);
+  --nfr-glass-bg-strong: rgba(255, 255, 255, 0.32);
+  --nfr-glass-bg-pill: rgba(255, 255, 255, 0.3);
+  --nfr-liquid-menu-bg: rgba(255, 255, 255, 0.3);
+  --nfr-glass-blur: 32px;
+  --nfr-glass-sat: 185%;
+  --nfr-frost-grain-opacity: 0.045;
+}
+
+html.dark[data-glass='ultra'] {
+  --nfr-glass-bg: rgba(18, 22, 31, 0.28);
+  --nfr-glass-bg-strong: rgba(20, 24, 34, 0.32);
+  --nfr-glass-bg-pill: rgba(20, 24, 34, 0.3);
+  --nfr-liquid-menu-bg: rgba(20, 24, 34, 0.3);
+  --nfr-glass-blur: 32px;
+  --nfr-glass-sat: 180%;
+  --nfr-frost-grain-opacity: 0.055;
+}
+
+/* Disabled Glass Mode (Clean Solid Surfaces) */
+html[data-glass='none'] {
+  --nfr-glass-bg: var(--nfr-surface);
+  --nfr-glass-bg-strong: var(--nfr-surface);
+  --nfr-glass-bg-pill: var(--nfr-surface);
+  --nfr-liquid-menu-bg: var(--nfr-surface);
+  --nfr-glass-blur: 0px;
+  --nfr-glass-sat: 100%;
+  --nfr-liquid-brightness: 1;
+  --nfr-frost-grain-opacity: 0;
+  --nfr-glass-border: var(--nfr-border);
 }
 
 *,
@@ -289,7 +338,7 @@ body,
 }
 
 .n-button--circle:not(.n-button--disabled):not(.n-button--loading):active {
-  transform: scale(0.9) !important;
+  transform: scale(1.08) !important;
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -349,12 +398,18 @@ body,
     background-color var(--nfr-dur-fast) var(--nfr-ease-out) !important;
 }
 
-/* ── Restrained Liquid Glass for Floating Surfaces (Modals, Drawers, Menus, Toasts) ── */
+/* ── Authentic High-Transparency Frosted Glass for Floating Surfaces ── */
 .n-modal-mask,
 .n-drawer-mask {
   background-color: var(--nfr-glass-scrim) !important;
-  backdrop-filter: blur(8px) saturate(140%);
-  -webkit-backdrop-filter: blur(8px) saturate(140%);
+  backdrop-filter: blur(8px) saturate(135%);
+  -webkit-backdrop-filter: blur(8px) saturate(135%);
+}
+
+html[data-glass='none'] .n-modal-mask,
+html[data-glass='none'] .n-drawer-mask {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
 }
 
 .n-modal.n-card,
@@ -364,13 +419,33 @@ body,
 .n-base-select-menu,
 .n-popover:not(.n-tooltip),
 .n-message {
+  position: relative;
   background-color: var(--nfr-glass-bg-strong) !important;
-  backdrop-filter: blur(var(--nfr-glass-blur)) saturate(var(--nfr-glass-sat));
-  -webkit-backdrop-filter: blur(var(--nfr-glass-blur)) saturate(var(--nfr-glass-sat));
+  backdrop-filter: blur(var(--nfr-glass-blur)) saturate(var(--nfr-glass-sat))
+    brightness(var(--nfr-liquid-brightness));
+  -webkit-backdrop-filter: blur(var(--nfr-glass-blur)) saturate(var(--nfr-glass-sat))
+    brightness(var(--nfr-liquid-brightness));
   border: 1px solid var(--nfr-glass-border) !important;
   box-shadow:
     inset 0 1px 0 var(--nfr-glass-highlight),
+    0 0 0 0.5px var(--nfr-glass-outer-stroke),
     var(--nfr-glass-shadow) !important;
+}
+
+.n-modal.n-card::before,
+.n-dialog::before,
+.n-drawer::before,
+.n-dropdown-menu::before,
+.n-base-select-menu::before,
+.n-popover:not(.n-tooltip)::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background-image: var(--nfr-frost-grain);
+  opacity: var(--nfr-frost-grain-opacity);
+  pointer-events: none;
+  z-index: 0;
 }
 
 .n-modal.n-card,
@@ -389,7 +464,7 @@ body,
 .n-dropdown-menu,
 .n-base-select-menu,
 .n-popover:not(.n-tooltip) {
-  border-radius: 14px !important;
+  border-radius: 16px !important;
 }
 
 .n-message {
@@ -402,7 +477,7 @@ body,
   }
 }
 
-/* Optical Blur-Fade + Spring Transitions (FlClash _blurredIn + spring settle) */
+/* Optical Blur-Fade + Spring Transitions */
 .fade-in-transition-enter-active {
   transition: opacity var(--nfr-dur-base) var(--nfr-ease-out) !important;
 }
@@ -455,7 +530,6 @@ body,
     opacity 160ms var(--nfr-ease-in) !important;
 }
 
-/* Dropdown & Select popups: tight spring snap with subtle optical blur */
 .n-dropdown-menu.fade-in-scale-up-transition-enter-from,
 .n-base-select-menu.fade-in-scale-up-transition-enter-from,
 .n-popover.fade-in-scale-up-transition-enter-from {
@@ -473,7 +547,6 @@ body,
     filter 170ms var(--nfr-ease-out) !important;
 }
 
-/* Message toast spring */
 .n-message-wrapper {
   transition:
     transform 280ms var(--nfr-ease-spring-open),
@@ -481,7 +554,7 @@ body,
     max-height 240ms var(--nfr-ease-out) !important;
 }
 
-/* ── Shared Vue Route & Micro-View Optical Blur-Fade Transitions ── */
+/* ── Shared Vue Route Transitions (Slide & Fade styles) ── */
 .nfr-page-enter-active {
   transition:
     opacity 230ms var(--nfr-ease-out),
@@ -508,6 +581,23 @@ body,
   opacity: 0;
   transform: translateY(-5px) scale(0.996);
   filter: blur(3px);
+}
+
+.nfr-page-fade-enter-active {
+  transition: opacity 210ms var(--nfr-ease-out), filter 210ms var(--nfr-ease-out);
+}
+
+.nfr-page-fade-leave-active {
+  transition: opacity 130ms var(--nfr-ease-in);
+}
+
+.nfr-page-fade-enter-from {
+  opacity: 0;
+  filter: blur(3px);
+}
+
+.nfr-page-fade-leave-to {
+  opacity: 0;
 }
 
 .nfr-title-enter-active {

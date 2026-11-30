@@ -29,6 +29,7 @@ interface MorphSnapshot {
   platter: BoxRect
   radius: number
   droplet: BoxRect
+  heroAvatar: BoxRect
   progress: number
 }
 
@@ -49,10 +50,11 @@ const emit = defineEmits<{
 const authStore = useAuthStore()
 const updateStore = useUpdateStore()
 
-// Exact prism_ui/lib/popup.dart physical constants
-const OPEN_DURATION = 0.45
-const DISMISS_DURATION = 0.5
-const CARD_WIDTH = 176
+// Natural spring convergence parameters (eliminates abrupt tail cutoff!)
+const OPEN_MIN_DURATION = 0.48
+const OPEN_MAX_DURATION = 0.82
+const DISMISS_DURATION = 0.56
+const CARD_WIDTH = 196
 const CARD_RADIUS = 20
 const ANCHOR_GAP = 8
 const STAGE_PAD = 64
@@ -60,16 +62,22 @@ const DROPLET_BLEND = 28
 const DROPLET_SHARE = 0.25
 const PLATTER_IN_CONTROL = 0.41
 const CORNERS_DELAY = 0.07
-const CORNERS_REACH_PER_WIDTH = 0.48
-const OPEN_CONTENT_BLUR = 4.0
-const OPEN_BLUR_BUMP = 1.9
-const GLYPH_UNDER_AT = 0.25
-const DROPLET_CONTENT_OUT = 0.1
-const DROPLET_GLYPH_IN = 0.47
+const CORNERS_REACH_PER_WIDTH = 0.46
+const OPEN_CONTENT_BLUR = 3.6
+const OPEN_BLUR_BUMP = 1.6
+const DROPLET_CONTENT_OUT = 0.11
 
-const openSpring = createSpring({ mass: 1, stiffness: 400, dampingRatio: 0.754 }, 0, 1)
-const cornersSpring = createSpring({ mass: 1, stiffness: 324, dampingRatio: 0.75 }, 1, 0)
-const dropletSpring = createSpring({ mass: 1, stiffness: 165, dampingRatio: 0.8 }, 0, 1)
+// Exact avatar target slot inside .morph-menu-card:
+// card padding (8px) + user-row padding-left (8px) = 16px from card left
+// card padding (8px) + user-row padding-top (6px) = 14px from card top
+// slot size = 34x34
+const HERO_SLOT_OFFSET_X = 16
+const HERO_SLOT_OFFSET_Y = 14
+const HERO_SLOT_SIZE = 34
+
+const openSpring = createSpring({ mass: 1, stiffness: 360, dampingRatio: 0.78 }, 0, 1)
+const cornersSpring = createSpring({ mass: 1, stiffness: 300, dampingRatio: 0.78 }, 1, 0)
+const dropletSpring = createSpring({ mass: 1, stiffness: 165, dampingRatio: 0.82 }, 0, 1)
 
 function easeOutQuad(t: number): number {
   const c = clamp(t, 0, 1)
@@ -92,11 +100,10 @@ const phase = ref<'idle' | 'opening' | 'open' | 'closing'>('idle')
 
 const menuCardRef = ref<HTMLElement | null>(null)
 const measureRef = ref<HTMLElement | null>(null)
-const cardHeight = ref(100)
+const cardHeight = ref(152)
 
-// Dynamic per-frame GPU rendering state (no DOM layout thrashing)
-const stageRect = ref<BoxRect>({ left: 0, top: 0, width: 320, height: 280 })
-const cardLocal = ref<BoxRect>({ left: STAGE_PAD, top: STAGE_PAD + 44, width: CARD_WIDTH, height: 100 })
+const stageRect = ref<BoxRect>({ left: 0, top: 0, width: 340, height: 320 })
+const cardLocal = ref<BoxRect>({ left: STAGE_PAD, top: STAGE_PAD + 44, width: CARD_WIDTH, height: 152 })
 const anchorLocal = ref<BoxRect>({ left: STAGE_PAD + CARD_WIDTH - 36, top: STAGE_PAD, width: 36, height: 36 })
 
 const gooPath = ref('')
@@ -108,12 +115,12 @@ const contentTransform = ref('translate3d(0px, 0px, 0px) scale(1)')
 const contentOpacity = ref(0)
 const contentBlur = ref(0)
 
-const glyphRect = ref<BoxRect>({ left: 0, top: 0, width: 36, height: 36 })
-const glyphOpacity = ref(1)
-const glyphBlur = ref(0)
+// Single continuous Shared-Element Hero Avatar (flies smoothly from orb <-> menu header!)
+const heroAvatarRect = ref<BoxRect>({ left: 0, top: 0, width: 36, height: 36 })
 
 let rafId: number | null = null
 let animStartMs = 0
+let prevOpenProgress = 0
 let lastOpenSnap: MorphSnapshot | null = null
 let closingStart: MorphSnapshot | null = null
 
@@ -129,6 +136,15 @@ function stopLoop() {
   if (rafId !== null) {
     window.cancelAnimationFrame(rafId)
     rafId = null
+  }
+}
+
+function getHeroTargetLocal(): BoxRect {
+  return {
+    left: cardLocal.value.left + HERO_SLOT_OFFSET_X,
+    top: cardLocal.value.top + HERO_SLOT_OFFSET_Y,
+    width: HERO_SLOT_SIZE,
+    height: HERO_SLOT_SIZE,
   }
 }
 
@@ -177,6 +193,8 @@ function evalOpenFrame(timeSec: number): MorphSnapshot {
   const card = cardLocal.value
   const aCenter = rectCenter(anchor)
   const cCenter = rectCenter(card)
+  const heroTarget = getHeroTargetLocal()
+  const hCenter = rectCenter(heroTarget)
 
   const progress = openSpring.x(timeSec)
   const orbShortest = Math.min(anchor.width, anchor.height)
@@ -187,8 +205,8 @@ function evalOpenFrame(timeSec: number): MorphSnapshot {
   const dist = Math.abs(toCardY)
   const dip =
     Math.sign(toCardY || 1) *
-    (Math.min(1, dist / 30) * 23 + 0.124 * dist) *
-    riseAndFall(timeSec, 0.098, 3.3)
+    (Math.min(1, dist / 30) * 20 + 0.11 * dist) *
+    riseAndFall(timeSec, 0.105, 3.1)
 
   const platter = rectFromCenter(
     lerp(aCenter.x, cCenter.x, progress),
@@ -216,10 +234,18 @@ function evalOpenFrame(timeSec: number): MorphSnapshot {
     Math.max(1, extentH)
   )
 
-  return { platter, radius, droplet, progress }
+  // Shared-Element Hero Avatar glides smoothly from top-right orb straight into the menu header slot!
+  const heroAvatar = rectFromCenter(
+    lerp(aCenter.x, hCenter.x, progress),
+    lerp(aCenter.y, hCenter.y, progress) + dip * 0.42,
+    lerp(anchor.width, heroTarget.width, progress),
+    lerp(anchor.height, heroTarget.height, progress)
+  )
+
+  return { platter, radius, droplet, heroAvatar, progress }
 }
 
-function applyOpenFrame(timeSec: number) {
+function applyOpenFrame(timeSec: number): { progress: number; cornerResidual: number } {
   const card = cardLocal.value
   const snap = evalOpenFrame(timeSec)
   lastOpenSnap = snap
@@ -230,7 +256,6 @@ function applyOpenFrame(timeSec: number) {
   shadowOpacity.value = settled
   rimOpacity.value = clamp(settled * 1.15, 0, 1)
 
-  // Scale menu content smoothly WITH the platter (zero curtain slicing)
   const contentScale = snap.platter.width / card.width
   const pCenter = rectCenter(snap.platter)
   const tx = pCenter.x - (card.width * contentScale) / 2
@@ -242,11 +267,10 @@ function applyOpenFrame(timeSec: number) {
     OPEN_BLUR_BUMP * riseAndFall(timeSec, 0.069, 2.1)
   )
 
-  // Source orb avatar dissolves cleanly into the emerging glass drop
-  const under = Math.min(1, settled / GLYPH_UNDER_AT)
-  glyphRect.value = snap.droplet
-  glyphOpacity.value = Math.max(0, 1 - under)
-  glyphBlur.value = OPEN_CONTENT_BLUR * under
+  heroAvatarRect.value = snap.heroAvatar
+
+  const cornerResidual = cornersSpring.x(Math.max(0, timeSec - CORNERS_DELAY))
+  return { progress: snap.progress, cornerResidual }
 }
 
 function applySettledOpen() {
@@ -258,14 +282,14 @@ function applySettledOpen() {
   contentTransform.value = `translate3d(${card.left.toFixed(2)}px, ${card.top.toFixed(2)}px, 0px) scale(1)`
   contentOpacity.value = 1
   contentBlur.value = 0
-  glyphOpacity.value = 0
-  glyphBlur.value = 0
+  heroAvatarRect.value = getHeroTargetLocal()
 }
 
 function applyReturnFrame(timeSec: number) {
   const anchor = anchorLocal.value
   const card = cardLocal.value
   const aCenter = rectCenter(anchor)
+  const heroTarget = getHeroTargetLocal()
   const start = closingStart ?? {
     platter: card,
     radius: CARD_RADIUS,
@@ -275,20 +299,23 @@ function applyReturnFrame(timeSec: number) {
       anchor.width * DROPLET_SHARE,
       anchor.height * DROPLET_SHARE
     ),
+    heroAvatar: heroTarget,
     progress: 1,
   }
 
   const from = start.platter
   const fCenter = rectCenter(from)
   const fromDropletCenter = rectCenter(start.droplet)
+  const fromHeroCenter = rectCenter(start.heroAvatar)
 
-  const ringing = 1 - easeInQuad((timeSec - 0.4) / 0.1)
+  // Smooth tail damping so the returning droplet lands gently with zero abrupt snap
+  const ringing = 1 - easeInQuad((timeSec - 0.44) / 0.12)
   const progress = 1 + (dropletSpring.x(timeSec) - 1) * ringing
 
   const toCardY = fCenter.y - aCenter.y
   const away = Math.sign(toCardY || 1)
-  const dip = Math.min(0.21 * Math.abs(toCardY), 22) * riseAndFall(timeSec, 0.072, 2.4)
-  const lift = Math.min(0.25 * Math.abs(toCardY), 19) * riseAndFall(timeSec, 0.176, 4.9)
+  const dip = Math.min(0.2 * Math.abs(toCardY), 20) * riseAndFall(timeSec, 0.075, 2.4)
+  const lift = Math.min(0.24 * Math.abs(toCardY), 17) * riseAndFall(timeSec, 0.185, 4.6)
 
   const orbShortest = Math.min(anchor.width, anchor.height)
   const scale = lerp(
@@ -312,7 +339,7 @@ function applyReturnFrame(timeSec: number) {
     Math.max(1, lerp(start.droplet.height, anchor.height, progress))
   )
 
-  const absorbed = easeInOutSine((timeSec / DISMISS_DURATION - 0.6) / 0.3)
+  const absorbed = easeInOutSine((timeSec / DISMISS_DURATION - 0.62) / 0.32)
   const blend = DROPLET_BLEND * Math.min(1, timeSec / 0.05) * (1 - absorbed)
 
   gooPath.value = buildLiquidGooPath(platter, platterRadius, droplet, blend, 5.5)
@@ -320,9 +347,9 @@ function applyReturnFrame(timeSec: number) {
 
   const remaining = clamp(1 - progress, 0, 1)
   shadowOpacity.value = remaining
-  rimOpacity.value = clamp(0.45 + remaining * 0.55, 0, 1)
+  rimOpacity.value = clamp(0.42 + remaining * 0.58, 0, 1)
 
-  // Menu content swiftly dissolves within 100ms as glass retracts into the droplet
+  // Menu text swiftly dissolves out while the hero avatar flies home into the top-right orb!
   const reveal = clamp(start.progress, 0, 1) * (1 - easeOutQuad(timeSec / DROPLET_CONTENT_OUT))
   const contentScale = platter.width / card.width
   const pCenter = rectCenter(platter)
@@ -332,11 +359,13 @@ function applyReturnFrame(timeSec: number) {
   contentOpacity.value = reveal
   contentBlur.value = OPEN_CONTENT_BLUR * (1 - reveal)
 
-  // Avatar orb face re-emerges smoothly as the returning droplet lands in the orb
-  const glyphT = easeInOutSine((timeSec / DISMISS_DURATION - DROPLET_GLYPH_IN) / (1 - DROPLET_GLYPH_IN))
-  glyphRect.value = droplet
-  glyphOpacity.value = glyphT
-  glyphBlur.value = OPEN_CONTENT_BLUR * (1 - glyphT)
+  // Shared-Element Hero Avatar rides smoothly back to top-right orb with subtle upward rebound lift!
+  heroAvatarRect.value = rectFromCenter(
+    lerp(fromHeroCenter.x, aCenter.x, progress),
+    lerp(fromHeroCenter.y, aCenter.y, progress) - away * lift * 0.55 * ringing,
+    Math.max(1, lerp(start.heroAvatar.width, anchor.width, progress)),
+    Math.max(1, lerp(start.heroAvatar.height, anchor.height, progress))
+  )
 }
 
 async function startOpen() {
@@ -346,7 +375,7 @@ async function startOpen() {
   emit('morph-change', true)
   await nextTick()
   if (measureRef.value) {
-    cardHeight.value = Math.max(88, Math.ceil(measureRef.value.offsetHeight))
+    cardHeight.value = Math.max(132, Math.ceil(measureRef.value.offsetHeight))
   }
   computeGeometry()
 
@@ -359,18 +388,29 @@ async function startOpen() {
 
   phase.value = 'opening'
   animStartMs = performance.now()
+  prevOpenProgress = 0
   applyOpenFrame(0.001)
 
   const tick = (now: number) => {
     const t = (now - animStartMs) / 1000
-    if (t >= OPEN_DURATION) {
+    const { progress, cornerResidual } = applyOpenFrame(t)
+    const vel = Math.abs(progress - prevOpenProgress)
+    prevOpenProgress = progress
+
+    // Wait for BOTH springs to converge naturally (no abrupt tail freeze!)
+    const naturallySettled =
+      t >= OPEN_MIN_DURATION &&
+      Math.abs(progress - 1) < 0.0008 &&
+      vel < 0.0006 &&
+      Math.abs(cornerResidual) < 0.0025
+
+    if (naturallySettled || t >= OPEN_MAX_DURATION) {
       applySettledOpen()
       phase.value = 'open'
       settledOpen.value = true
       rafId = null
       return
     }
-    applyOpenFrame(t)
     rafId = window.requestAnimationFrame(tick)
   }
   rafId = window.requestAnimationFrame(tick)
@@ -453,7 +493,7 @@ watch(hasAdminUpdate, async () => {
   if (!mounted.value) return
   await nextTick()
   if (measureRef.value) {
-    cardHeight.value = Math.max(88, Math.ceil(measureRef.value.offsetHeight))
+    cardHeight.value = Math.max(132, Math.ceil(measureRef.value.offsetHeight))
     computeGeometry()
     if (phase.value === 'open') {
       applySettledOpen()
@@ -518,24 +558,23 @@ const menuInnerStyle = computed(() => ({
   pointerEvents: phase.value === 'open' || phase.value === 'opening' ? ('auto' as const) : ('none' as const),
 }))
 
-const glyphStyle = computed(() => ({
-  left: `${glyphRect.value.left.toFixed(2)}px`,
-  top: `${glyphRect.value.top.toFixed(2)}px`,
-  width: `${glyphRect.value.width.toFixed(2)}px`,
-  height: `${glyphRect.value.height.toFixed(2)}px`,
-  opacity: glyphOpacity.value,
-  filter: glyphBlur.value > 0.08 ? `blur(${glyphBlur.value.toFixed(2)}px)` : 'none',
+const heroAvatarStyle = computed(() => ({
+  left: `${heroAvatarRect.value.left.toFixed(2)}px`,
+  top: `${heroAvatarRect.value.top.toFixed(2)}px`,
+  width: `${heroAvatarRect.value.width.toFixed(2)}px`,
+  height: `${heroAvatarRect.value.height.toFixed(2)}px`,
 }))
 </script>
 
 <template>
   <Teleport to="body">
     <div v-if="mounted" class="liquid-morph-viewport">
-      <!-- Hidden natural-height measurer -->
+      <!-- Hidden natural-height measurer matching real menu structure -->
       <div ref="measureRef" class="morph-measurer" aria-hidden="true">
+        <div class="morph-user-stub" />
+        <div class="morph-sep" />
         <div class="morph-item-stub" />
         <div v-if="hasAdminUpdate" class="morph-item-stub" />
-        <div class="morph-sep" />
         <div class="morph-item-stub" />
       </div>
 
@@ -551,7 +590,7 @@ const glyphStyle = computed(() => ({
           <path :d="gooPath" class="morph-shadow-path" />
         </svg>
 
-        <!-- 2. Real Liquid Glass surface clipped to exact SDF metaball silhouette -->
+        <!-- 2. High-transparency Frosted Glass surface clipped to exact SDF silhouette -->
         <div
           class="morph-glass-pane"
           :class="{ settled: settledOpen }"
@@ -559,7 +598,7 @@ const glyphStyle = computed(() => ({
           aria-hidden="true"
         />
 
-        <!-- 3. Diagonal specular glass rim refraction trace during morph -->
+        <!-- 3. Subtle frosted glass rim trace during morph -->
         <svg
           v-if="!settledOpen && gooPath"
           class="morph-svg-rim"
@@ -570,27 +609,14 @@ const glyphStyle = computed(() => ({
           <defs>
             <linearGradient id="nfr-glass-rim-grad" x1="0%" y1="0%" x2="100%" y2="100%">
               <stop offset="0%" stop-color="var(--nfr-glass-rim-hi)" />
-              <stop offset="42%" stop-color="var(--nfr-glass-rim-mid)" />
+              <stop offset="48%" stop-color="var(--nfr-glass-rim-mid)" />
               <stop offset="100%" stop-color="var(--nfr-glass-rim-lo)" />
             </linearGradient>
           </defs>
-          <path :d="gooPath" fill="none" stroke="url(#nfr-glass-rim-grad)" stroke-width="1.2" />
+          <path :d="gooPath" fill="none" stroke="url(#nfr-glass-rim-grad)" stroke-width="1" />
         </svg>
 
-        <!-- 4. Source Avatar Orb Glyph gliding into / back out of the droplet -->
-        <div v-if="glyphOpacity > 0.01" class="morph-orb-glyph" :style="glyphStyle" aria-hidden="true">
-          <span class="morph-orb-inner">
-            <img
-              v-if="authStore.user?.has_avatar && authStore.user?.avatar_url"
-              :src="authStore.user.avatar_url"
-              :alt="authStore.user.username"
-              class="morph-orb-img"
-            />
-            <span v-else class="morph-orb-fallback">{{ userInitial }}</span>
-          </span>
-        </div>
-
-        <!-- 5. Menu Content scaling optically inside the platter -->
+        <!-- 4. Menu Content (Avatar+Username header, User Profile, Logout) -->
         <div class="morph-content-clip" :style="contentClipStyle">
           <div
             ref="menuCardRef"
@@ -600,6 +626,19 @@ const glyphStyle = computed(() => ({
             role="menu"
             aria-label="账号选项"
           >
+            <!-- Identity Header: left slot reserved for the flying Hero Avatar -->
+            <div class="morph-user-row">
+              <span class="morph-avatar-slot" aria-hidden="true" />
+              <div class="morph-user-meta">
+                <div class="morph-username">{{ authStore.user?.username || '用户' }}</div>
+                <div class="morph-user-role">
+                  {{ authStore.isAdmin ? '管理员' : '普通用户' }}
+                </div>
+              </div>
+            </div>
+
+            <div class="morph-sep" />
+
             <button
               type="button"
               class="morph-item"
@@ -628,8 +667,6 @@ const glyphStyle = computed(() => ({
               <span class="morph-item-dot" aria-hidden="true" />
             </button>
 
-            <div class="morph-sep" />
-
             <button
               type="button"
               class="morph-item danger"
@@ -642,6 +679,19 @@ const glyphStyle = computed(() => ({
               <span class="morph-item-label">退出登录</span>
             </button>
           </div>
+        </div>
+
+        <!-- 5. Continuous Shared-Element Hero Avatar (flies top-right orb <-> menu header!) -->
+        <div class="morph-hero-avatar" :style="heroAvatarStyle" aria-hidden="true">
+          <span class="morph-orb-inner">
+            <img
+              v-if="authStore.user?.has_avatar && authStore.user?.avatar_url"
+              :src="authStore.user.avatar_url"
+              :alt="authStore.user.username"
+              class="morph-orb-img"
+            />
+            <span v-else class="morph-orb-fallback">{{ userInitial }}</span>
+          </span>
         </div>
       </div>
     </div>
@@ -661,13 +711,17 @@ const glyphStyle = computed(() => ({
   position: fixed;
   top: -9999px;
   left: -9999px;
-  width: 176px;
-  padding: 7px;
+  width: 196px;
+  padding: 8px;
   display: flex;
   flex-direction: column;
   gap: 2px;
   visibility: hidden;
   pointer-events: none;
+}
+
+.morph-user-stub {
+  height: 46px;
 }
 
 .morph-item-stub {
@@ -697,32 +751,52 @@ const glyphStyle = computed(() => ({
   fill: var(--nfr-glass-shadow-mask);
 }
 
-/* True luminous prism_ui LiquidGlassStyle.menu surface */
+/* Authentic High-Transparency Frosted Glass + Micro-Grain */
 .morph-glass-pane {
   position: absolute;
   pointer-events: none;
   background: var(--nfr-liquid-menu-bg);
-  backdrop-filter: blur(20px) saturate(205%) brightness(var(--nfr-liquid-brightness));
-  -webkit-backdrop-filter: blur(20px) saturate(205%) brightness(var(--nfr-liquid-brightness));
+  backdrop-filter: blur(var(--nfr-glass-blur)) saturate(var(--nfr-glass-sat))
+    brightness(var(--nfr-liquid-brightness));
+  -webkit-backdrop-filter: blur(var(--nfr-glass-blur)) saturate(var(--nfr-glass-sat))
+    brightness(var(--nfr-liquid-brightness));
   will-change: clip-path;
+}
+
+.morph-glass-pane::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background-image: var(--nfr-frost-grain);
+  opacity: var(--nfr-frost-grain-opacity);
+  pointer-events: none;
 }
 
 .morph-glass-pane.settled {
   border: 1px solid var(--nfr-glass-border);
   box-shadow:
-    inset 0 1px 0.5px var(--nfr-glass-highlight),
-    inset 0 0 0 0.5px var(--nfr-glass-rim-lo),
+    inset 0 1px 0 var(--nfr-glass-highlight),
+    0 0 0 0.5px var(--nfr-glass-outer-stroke),
     var(--nfr-glass-shadow);
 }
 
-.morph-orb-glyph {
+/* Continuous Shared-Element Hero Avatar */
+.morph-hero-avatar {
   position: absolute;
+  z-index: 4;
   padding: 2px;
+  border-radius: 50%;
+  border: 1.5px solid var(--nfr-glass-border);
+  background: var(--nfr-glass-bg-pill);
+  box-shadow:
+    inset 0 1px 0 var(--nfr-glass-highlight),
+    0 3px 10px -4px rgba(15, 23, 42, 0.22);
   display: flex;
   align-items: center;
   justify-content: center;
   pointer-events: none;
-  will-change: left, top, width, height, opacity, filter;
+  will-change: left, top, width, height;
 }
 
 .morph-orb-inner {
@@ -754,6 +828,7 @@ const glyphStyle = computed(() => ({
 .morph-content-clip {
   position: absolute;
   inset: 0;
+  z-index: 2;
   pointer-events: none;
 }
 
@@ -761,7 +836,7 @@ const glyphStyle = computed(() => ({
   position: absolute;
   top: 0;
   left: 0;
-  padding: 7px;
+  padding: 8px;
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -769,12 +844,50 @@ const glyphStyle = computed(() => ({
   will-change: transform, opacity, filter;
 }
 
+.morph-user-row {
+  height: 46px;
+  padding: 6px 8px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.morph-avatar-slot {
+  width: 34px;
+  height: 34px;
+  flex-shrink: 0;
+}
+
+.morph-user-meta {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.morph-username {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--nfr-text);
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.morph-user-role {
+  font-size: 11px;
+  color: var(--nfr-text-secondary);
+  line-height: 1.2;
+}
+
 .morph-item {
   width: 100%;
   height: 40px;
-  padding: 0 12px;
+  padding: 0 11px;
   border: none;
-  border-radius: 13px;
+  border-radius: 12px;
   background: transparent;
   color: var(--nfr-text);
   font-size: 13.5px;
@@ -842,7 +955,7 @@ const glyphStyle = computed(() => ({
 
 .morph-sep {
   height: 1px;
-  margin: 4px 10px;
-  background: var(--nfr-glass-border);
+  margin: 4px 8px;
+  background: var(--nfr-border);
 }
 </style>

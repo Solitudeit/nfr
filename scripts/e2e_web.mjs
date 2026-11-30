@@ -563,23 +563,25 @@ async function main() {
     await page.setViewportSize({ width: 360, height: 800 })
     await assertTrueZeroOverflow('/nfr/users/:id @360px')
 
-    // Test topbar avatar orb -> Liquid Glass orb-to-menu morph (compact ~172px, zero full-screen scrim, anchored top-right)
+    // Test topbar avatar orb -> Frosted Glass morph menu with Hero avatar + username + 用户资料 + 退出登录
     await page.setViewportSize({ width: 1440, height: 900 })
     await page.click('button[aria-label="用户菜单"]')
     await page.waitForSelector('.avatar-popover.expanded', { timeout: 5000 })
-    await page.waitForTimeout(400)
     const popBox = await page.locator('.avatar-popover').boundingBox()
     const popText = await page.locator('.avatar-popover').innerText()
+    const heroAvatarCount = await page.locator('.morph-hero-avatar').count()
     check(
-      'avatar orb morphs into compact Liquid Glass menu with 用户资料 & 退出登录',
+      'avatar orb morphs into frosted glass menu with hero avatar, username, 用户资料 & 退出登录',
       Boolean(
         popBox &&
-          popBox.width >= 150 &&
-          popBox.width <= 190 &&
+          popBox.width >= 170 &&
+          popBox.width <= 220 &&
+          heroAvatarCount === 1 &&
+          popText.includes('admin') &&
           popText.includes('用户资料') &&
           popText.includes('退出登录'),
       ),
-      `box=${JSON.stringify(popBox)} text=${JSON.stringify(popText)}`,
+      `box=${JSON.stringify(popBox)} hero=${heroAvatarCount} text=${JSON.stringify(popText)}`,
     )
     await assertTrueZeroOverflow('avatar morph menu @1440px')
     await page.click('.avatar-popover >> text=退出登录')
