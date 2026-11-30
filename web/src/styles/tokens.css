@@ -2,16 +2,39 @@
   --nfr-primary: #18181b;
   --nfr-on-primary: #ffffff;
   --nfr-primary-soft: rgba(24, 24, 27, 0.08);
-  --nfr-canvas: #fafafa;
+
+  /* Four-level clean content surfaces (page -> card -> block -> inset) */
+  --nfr-canvas: #f6f7f9;
   --nfr-surface: #ffffff;
-  --nfr-subtle: #f4f4f5;
-  --nfr-border: #e4e4e7;
+  --nfr-subtle: #f1f3f6;
+  --nfr-inset: #e8ebf0;
+  --nfr-border: rgba(24, 24, 27, 0.085);
   --nfr-text: #18181b;
   --nfr-text-secondary: #71717a;
+
+  /* Restrained Liquid Glass tokens — Light mode (crisp cool-white, never muddy gray) */
+  --nfr-glass-bg: rgba(255, 255, 255, 0.72);
+  --nfr-glass-bg-strong: rgba(255, 255, 255, 0.84);
+  --nfr-glass-bg-pill: rgba(255, 255, 255, 0.78);
+  --nfr-glass-border: rgba(24, 24, 27, 0.08);
+  --nfr-glass-highlight: rgba(255, 255, 255, 0.94);
+  --nfr-glass-shadow:
+    0 14px 38px -12px rgba(15, 23, 42, 0.14),
+    0 4px 12px -4px rgba(15, 23, 42, 0.06);
+  --nfr-glass-dock-shadow:
+    0 12px 32px -8px rgba(15, 23, 42, 0.16),
+    0 2px 10px -2px rgba(15, 23, 42, 0.07);
+  --nfr-glass-scrim: rgba(15, 23, 42, 0.24);
+  --nfr-glass-pill-active: rgba(24, 24, 27, 0.085);
+  --nfr-glass-blur: 20px;
+  --nfr-glass-sat: 185%;
+
   --nfr-online-bg: rgba(22, 163, 74, 0.12);
   --nfr-online-text: #15803d;
   --nfr-offline-bg: rgba(220, 38, 38, 0.1);
   --nfr-offline-text: #dc2626;
+  --nfr-warn-bg: rgba(217, 119, 6, 0.12);
+  --nfr-warn-text: #b45309;
   --nfr-disabled-bg: rgba(113, 113, 122, 0.12);
   --nfr-disabled-text: #52525b;
   --nfr-id-bg: rgba(37, 99, 235, 0.1);
@@ -19,38 +42,67 @@
   --nfr-font-sans: 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', sans-serif;
   --nfr-font-mono: ui-monospace, 'SFMono-Regular', 'Cascadia Code', Menlo, Consolas, monospace;
 
-  /* Non-linear motion tokens (Swiss precision) */
+  /* Spring & choreography motion tokens (inspired by FlClash / iOS Liquid Glass) */
   --nfr-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
-  --nfr-ease-spring: cubic-bezier(0.34, 1.38, 0.64, 1);
+  --nfr-ease-spring: cubic-bezier(0.34, 1.32, 0.64, 1);
+  --nfr-ease-spring-open: cubic-bezier(0.22, 1.16, 0.36, 1);
+  --nfr-ease-deck: cubic-bezier(0.2, 0.9, 0.25, 1);
+  --nfr-ease-dock: cubic-bezier(0.28, 1.2, 0.42, 1);
   --nfr-ease-in-out: cubic-bezier(0.4, 0, 0.2, 1);
-  --nfr-ease-in: cubic-bezier(0.32, 0, 0.67, 0);
+  --nfr-ease-in: cubic-bezier(0.36, 0, 0.72, 0.15);
   --nfr-dur-fast: 150ms;
   --nfr-dur-base: 240ms;
-  --nfr-dur-slow: 320ms;
-  --nfr-shadow-hover: 0 8px 24px -10px rgba(24, 24, 27, 0.12), 0 2px 6px -2px rgba(24, 24, 27, 0.06);
-  --nfr-shadow-btn: 0 4px 12px -4px rgba(24, 24, 27, 0.22);
+  --nfr-dur-slow: 340ms;
+  --nfr-dur-deck: 460ms;
+  --nfr-shadow-hover:
+    0 10px 26px -10px rgba(15, 23, 42, 0.12),
+    0 2px 6px -2px rgba(15, 23, 42, 0.05);
+  --nfr-shadow-btn: 0 6px 16px -6px rgba(24, 24, 27, 0.24);
 }
 
 html.dark {
   --nfr-primary: #f4f4f5;
   --nfr-on-primary: #09090b;
   --nfr-primary-soft: rgba(244, 244, 245, 0.12);
-  --nfr-canvas: #09090b;
-  --nfr-surface: #18181b;
-  --nfr-subtle: #27272a;
-  --nfr-border: rgba(255, 255, 255, 0.09);
+
+  /* Four-level clean dark surfaces */
+  --nfr-canvas: #090a0e;
+  --nfr-surface: #14161c;
+  --nfr-subtle: #1d2028;
+  --nfr-inset: #262a34;
+  --nfr-border: rgba(255, 255, 255, 0.085);
   --nfr-text: #fafafa;
   --nfr-text-secondary: #a1a1aa;
+
+  /* Restrained Liquid Glass tokens — Dark mode (translucent obsidian + crisp rim light) */
+  --nfr-glass-bg: rgba(20, 22, 28, 0.72);
+  --nfr-glass-bg-strong: rgba(22, 24, 31, 0.82);
+  --nfr-glass-bg-pill: rgba(24, 27, 34, 0.76);
+  --nfr-glass-border: rgba(255, 255, 255, 0.11);
+  --nfr-glass-highlight: rgba(255, 255, 255, 0.16);
+  --nfr-glass-shadow:
+    0 20px 48px -12px rgba(0, 0, 0, 0.62),
+    0 4px 16px -4px rgba(0, 0, 0, 0.36);
+  --nfr-glass-dock-shadow:
+    0 16px 38px -8px rgba(0, 0, 0, 0.66),
+    0 2px 10px -2px rgba(0, 0, 0, 0.4);
+  --nfr-glass-scrim: rgba(4, 6, 12, 0.54);
+  --nfr-glass-pill-active: rgba(255, 255, 255, 0.12);
+
   --nfr-online-bg: rgba(34, 197, 94, 0.15);
   --nfr-online-text: #4ade80;
   --nfr-offline-bg: rgba(239, 68, 68, 0.16);
   --nfr-offline-text: #f87171;
+  --nfr-warn-bg: rgba(245, 158, 11, 0.16);
+  --nfr-warn-text: #fbbf24;
   --nfr-disabled-bg: rgba(161, 161, 170, 0.15);
   --nfr-disabled-text: #a1a1aa;
   --nfr-id-bg: rgba(59, 130, 246, 0.18);
   --nfr-id-text: #60a5fa;
-  --nfr-shadow-hover: 0 10px 28px -10px rgba(0, 0, 0, 0.55), 0 2px 8px -2px rgba(0, 0, 0, 0.35);
-  --nfr-shadow-btn: 0 4px 14px -4px rgba(0, 0, 0, 0.5);
+  --nfr-shadow-hover:
+    0 12px 30px -10px rgba(0, 0, 0, 0.58),
+    0 2px 8px -2px rgba(0, 0, 0, 0.36);
+  --nfr-shadow-btn: 0 6px 18px -6px rgba(0, 0, 0, 0.54);
 }
 
 *,
@@ -121,7 +173,7 @@ body,
 .nfr-card {
   background: var(--nfr-surface);
   border: 1px solid var(--nfr-border);
-  border-radius: 12px;
+  border-radius: 14px;
   padding: 20px;
   max-width: 100%;
   transition:
@@ -149,7 +201,7 @@ body,
   width: 100%;
   max-width: 100%;
   overflow-x: auto;
-  border-radius: 8px;
+  border-radius: 10px;
   border: 1px solid var(--nfr-border);
   background: var(--nfr-subtle);
   padding: 12px 14px;
@@ -191,10 +243,10 @@ body,
   }
 }
 
-/* ── Global Tactile Button Feedback & Non-Linear Micro-Motion ── */
+/* ── Global ElasticPress Tactile Feedback ── */
 .n-button {
   transition:
-    transform 220ms var(--nfr-ease-spring),
+    transform 240ms var(--nfr-ease-spring),
     background-color var(--nfr-dur-fast) var(--nfr-ease-out),
     border-color var(--nfr-dur-fast) var(--nfr-ease-out),
     color var(--nfr-dur-fast) var(--nfr-ease-out),
@@ -205,13 +257,13 @@ body,
 }
 
 .n-button:not(.n-button--disabled):not(.n-button--loading):active {
-  transform: scale(0.962) !important;
+  transform: scale(0.958) !important;
   transition-duration: 90ms !important;
   transition-timing-function: var(--nfr-ease-out) !important;
 }
 
 .n-button--circle:not(.n-button--disabled):not(.n-button--loading):active {
-  transform: scale(0.92) !important;
+  transform: scale(0.9) !important;
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -221,7 +273,7 @@ body,
   }
 
   .n-button--primary-type:not(.n-button--disabled):not(.n-button--loading):active {
-    transform: translateY(0) scale(0.965) !important;
+    transform: translateY(0) scale(0.96) !important;
     box-shadow: none;
   }
 }
@@ -232,16 +284,27 @@ body,
 .n-radio-button,
 .n-tabs-tab {
   transition:
-    transform 180ms var(--nfr-ease-spring),
+    transform 200ms var(--nfr-ease-spring),
     background-color var(--nfr-dur-fast) var(--nfr-ease-out),
     color var(--nfr-dur-fast) var(--nfr-ease-out),
     border-color var(--nfr-dur-fast) var(--nfr-ease-out) !important;
 }
 
+.n-menu-item-content {
+  border-radius: 10px !important;
+}
+
+.n-menu-item-content::before {
+  border-radius: 10px !important;
+  transition:
+    background-color var(--nfr-dur-base) var(--nfr-ease-out),
+    transform var(--nfr-dur-base) var(--nfr-ease-spring) !important;
+}
+
 .n-menu-item-content:active,
 .n-dropdown-option-body:active,
 .n-radio-button:active {
-  transform: scale(0.975);
+  transform: scale(0.97);
 }
 
 .n-switch .n-switch__button {
@@ -254,138 +317,203 @@ body,
 
 .n-tabs-bar {
   transition:
-    transform var(--nfr-dur-base) var(--nfr-ease-out),
+    transform var(--nfr-dur-base) var(--nfr-ease-spring-open),
     max-width var(--nfr-dur-base) var(--nfr-ease-out),
     width var(--nfr-dur-base) var(--nfr-ease-out),
     background-color var(--nfr-dur-fast) var(--nfr-ease-out) !important;
 }
 
-/* ── Naive UI Modals, Drawers, Dropdowns, Popovers & Toasts ── */
+/* ── Restrained Liquid Glass for Floating Surfaces (Modals, Drawers, Menus, Toasts) ── */
 .n-modal-mask,
 .n-drawer-mask {
-  backdrop-filter: blur(4px);
-  -webkit-backdrop-filter: blur(4px);
+  background-color: var(--nfr-glass-scrim) !important;
+  backdrop-filter: blur(8px) saturate(140%);
+  -webkit-backdrop-filter: blur(8px) saturate(140%);
 }
 
+.n-modal.n-card,
+.n-dialog,
+.n-drawer,
+.n-dropdown-menu,
+.n-base-select-menu,
+.n-popover:not(.n-tooltip),
+.n-message {
+  background-color: var(--nfr-glass-bg-strong) !important;
+  backdrop-filter: blur(var(--nfr-glass-blur)) saturate(var(--nfr-glass-sat));
+  -webkit-backdrop-filter: blur(var(--nfr-glass-blur)) saturate(var(--nfr-glass-sat));
+  border: 1px solid var(--nfr-glass-border) !important;
+  box-shadow:
+    inset 0 1px 0 var(--nfr-glass-highlight),
+    var(--nfr-glass-shadow) !important;
+}
+
+.n-modal.n-card,
+.n-dialog {
+  border-radius: 18px !important;
+}
+
+.n-drawer {
+  border-radius: 18px 0 0 18px !important;
+}
+
+.n-drawer .n-drawer-content {
+  background-color: transparent !important;
+}
+
+.n-dropdown-menu,
+.n-base-select-menu,
+.n-popover:not(.n-tooltip) {
+  border-radius: 14px !important;
+}
+
+.n-message {
+  border-radius: 999px !important;
+}
+
+@media (max-width: 639px) {
+  .n-drawer {
+    border-radius: 0 !important;
+  }
+}
+
+/* Optical Blur-Fade + Spring Transitions (FlClash _blurredIn + spring settle) */
 .fade-in-transition-enter-active {
   transition: opacity var(--nfr-dur-base) var(--nfr-ease-out) !important;
 }
 
 .fade-in-transition-leave-active {
-  transition: opacity 170ms var(--nfr-ease-in) !important;
+  transition: opacity 150ms var(--nfr-ease-in) !important;
 }
 
 .fade-in-scale-up-transition-enter-active {
   transition:
     opacity 220ms var(--nfr-ease-out),
-    transform 280ms var(--nfr-ease-spring) !important;
+    transform 290ms var(--nfr-ease-spring-open),
+    filter 220ms var(--nfr-ease-out) !important;
 }
 
 .fade-in-scale-up-transition-leave-active {
   transition:
-    opacity 150ms var(--nfr-ease-in),
-    transform 160ms var(--nfr-ease-in) !important;
+    opacity 145ms var(--nfr-ease-in),
+    transform 155ms var(--nfr-ease-in),
+    filter 145ms var(--nfr-ease-in) !important;
 }
 
 .fade-in-scale-up-transition-enter-from {
   opacity: 0 !important;
-  transform: scale(0.94) translateY(8px) !important;
+  transform: scale(0.93) translateY(8px) !important;
+  filter: blur(6px) !important;
 }
 
 .fade-in-scale-up-transition-leave-to {
   opacity: 0 !important;
-  transform: scale(0.97) translateY(3px) !important;
+  transform: scale(0.96) translateY(3px) !important;
+  filter: blur(4px) !important;
 }
 
 .slide-in-from-right-transition-enter-active,
 .slide-in-from-left-transition-enter-active,
 .slide-in-from-top-transition-enter-active,
 .slide-in-from-bottom-transition-enter-active {
-  transition: transform var(--nfr-dur-slow) var(--nfr-ease-out) !important;
+  transition:
+    transform var(--nfr-dur-slow) var(--nfr-ease-deck),
+    opacity 220ms var(--nfr-ease-out) !important;
 }
 
 .slide-in-from-right-transition-leave-active,
 .slide-in-from-left-transition-leave-active,
 .slide-in-from-top-transition-leave-active,
 .slide-in-from-bottom-transition-leave-active {
-  transition: transform 200ms var(--nfr-ease-in) !important;
+  transition:
+    transform 185ms var(--nfr-ease-in),
+    opacity 160ms var(--nfr-ease-in) !important;
 }
 
-/* Dropdown & Select popups: tight spring snap without extra vertical jump */
+/* Dropdown & Select popups: tight spring snap with subtle optical blur */
 .n-dropdown-menu.fade-in-scale-up-transition-enter-from,
 .n-base-select-menu.fade-in-scale-up-transition-enter-from,
 .n-popover.fade-in-scale-up-transition-enter-from {
   opacity: 0 !important;
-  transform: scale(0.95) translateY(-4px) !important;
+  transform: scale(0.94) translateY(-5px) !important;
+  filter: blur(5px) !important;
 }
 
 .n-dropdown-menu.fade-in-scale-up-transition-enter-active,
 .n-base-select-menu.fade-in-scale-up-transition-enter-active,
 .n-popover.fade-in-scale-up-transition-enter-active {
   transition:
-    opacity 160ms var(--nfr-ease-out),
-    transform 230ms var(--nfr-ease-spring) !important;
+    opacity 170ms var(--nfr-ease-out),
+    transform 240ms var(--nfr-ease-spring-open),
+    filter 170ms var(--nfr-ease-out) !important;
 }
 
 /* Message toast spring */
 .n-message-wrapper {
   transition:
-    transform 280ms var(--nfr-ease-spring),
+    transform 280ms var(--nfr-ease-spring-open),
     opacity 200ms var(--nfr-ease-out),
     max-height 240ms var(--nfr-ease-out) !important;
 }
 
-/* ── Shared Vue Route & Micro-View Transitions ── */
+/* ── Shared Vue Route & Micro-View Optical Blur-Fade Transitions ── */
 .nfr-page-enter-active {
   transition:
-    opacity 240ms var(--nfr-ease-out),
-    transform 280ms var(--nfr-ease-out);
-  will-change: opacity, transform;
+    opacity 230ms var(--nfr-ease-out),
+    transform 290ms var(--nfr-ease-deck),
+    filter 220ms var(--nfr-ease-out);
+  will-change: opacity, transform, filter;
 }
 
 .nfr-page-leave-active {
   transition:
-    opacity 135ms var(--nfr-ease-in),
-    transform 135ms var(--nfr-ease-in);
-  will-change: opacity, transform;
+    opacity 130ms var(--nfr-ease-in),
+    transform 130ms var(--nfr-ease-in),
+    filter 130ms var(--nfr-ease-in);
+  will-change: opacity, transform, filter;
 }
 
 .nfr-page-enter-from {
   opacity: 0;
-  transform: translateY(10px) scale(0.992);
+  transform: translateY(10px) scale(0.99);
+  filter: blur(4px);
 }
 
 .nfr-page-leave-to {
   opacity: 0;
-  transform: translateY(-6px) scale(0.996);
+  transform: translateY(-5px) scale(0.996);
+  filter: blur(3px);
 }
 
 .nfr-title-enter-active {
   transition:
     opacity 200ms var(--nfr-ease-out),
-    transform 240ms var(--nfr-ease-out);
+    transform 250ms var(--nfr-ease-deck),
+    filter 190ms var(--nfr-ease-out);
 }
 
 .nfr-title-leave-active {
   transition:
     opacity 110ms var(--nfr-ease-in),
-    transform 110ms var(--nfr-ease-in);
+    transform 110ms var(--nfr-ease-in),
+    filter 110ms var(--nfr-ease-in);
 }
 
 .nfr-title-enter-from {
   opacity: 0;
   transform: translateY(5px);
+  filter: blur(3px);
 }
 
 .nfr-title-leave-to {
   opacity: 0;
   transform: translateY(-5px);
+  filter: blur(3px);
 }
 
 .nfr-icon-swap-enter-active {
   transition:
     opacity 180ms var(--nfr-ease-out),
-    transform 260ms var(--nfr-ease-spring);
+    transform 270ms var(--nfr-ease-spring);
 }
 
 .nfr-icon-swap-leave-active {
@@ -407,7 +535,8 @@ body,
 .nfr-fade-enter-active {
   transition:
     opacity 200ms var(--nfr-ease-out),
-    transform 220ms var(--nfr-ease-out);
+    transform 220ms var(--nfr-ease-out),
+    filter 190ms var(--nfr-ease-out);
 }
 
 .nfr-fade-leave-active {
@@ -417,6 +546,7 @@ body,
 .nfr-fade-enter-from {
   opacity: 0;
   transform: translateY(4px);
+  filter: blur(3px);
 }
 
 .nfr-fade-leave-to {
@@ -427,27 +557,31 @@ body,
 .nfr-card-list-enter-active {
   transition:
     opacity 240ms var(--nfr-ease-out),
-    transform 280ms var(--nfr-ease-out);
+    transform 300ms var(--nfr-ease-deck),
+    filter 220ms var(--nfr-ease-out);
 }
 
 .nfr-card-list-leave-active {
   transition:
-    opacity 150ms var(--nfr-ease-in),
-    transform 160ms var(--nfr-ease-in);
+    opacity 145ms var(--nfr-ease-in),
+    transform 155ms var(--nfr-ease-in),
+    filter 140ms var(--nfr-ease-in);
 }
 
 .nfr-card-list-move {
-  transition: transform 280ms var(--nfr-ease-out);
+  transition: transform 300ms var(--nfr-ease-deck);
 }
 
 .nfr-card-list-enter-from {
   opacity: 0;
-  transform: translateY(10px) scale(0.98);
+  transform: translateY(10px) scale(0.975);
+  filter: blur(4px);
 }
 
 .nfr-card-list-leave-to {
   opacity: 0;
   transform: scale(0.96);
+  filter: blur(3px);
 }
 
 /* Smooth theme surface transition */

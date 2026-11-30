@@ -13,19 +13,24 @@ import {
   type MenuOption,
 } from 'naive-ui'
 import {
+  AddCircle,
   AddCircleOutline,
-  LogOutOutline,
   MoonOutline,
+  Person,
   PersonOutline,
+  Settings,
   SettingsOutline,
+  Speedometer,
   SpeedometerOutline,
   SunnyOutline,
+  SwapHorizontal,
   SwapHorizontalOutline,
 } from '@vicons/ionicons5'
 import { useAuthStore } from '@/stores/auth'
 import { useDashboardStore } from '@/stores/dashboard'
 import { useThemeStore } from '@/stores/theme'
 import { useUpdateStore } from '@/stores/update'
+import AvatarDeck, { type AnchorBox } from '@/components/AvatarDeck.vue'
 import UpdateModal from '@/components/UpdateModal.vue'
 import DbSetupModal from '@/components/DbSetupModal.vue'
 
@@ -41,36 +46,47 @@ const collapsed = ref(false)
 const winWidth = ref(typeof window !== 'undefined' ? window.innerWidth : 1280)
 const isDesktop = computed(() => winWidth.value >= 1024)
 
-const avatarMenuOpen = ref(false)
-const avatarWrapRef = ref<HTMLElement | null>(null)
+const avatarDeckOpen = ref(false)
+const avatarAnchor = ref<AnchorBox | null>(null)
+const avatarBtnRef = ref<HTMLElement | null>(null)
 
 const userInitial = computed(() => {
   const name = authStore.user?.username?.trim() || 'U'
   return name.slice(0, 1).toUpperCase()
 })
 
+const avatarStatusTone = computed<'update' | 'warn' | 'ok'>(() => {
+  if (authStore.isAdmin && (updateStore.hasUpdate || updateStore.upgrading)) return 'update'
+  const hasAbnormal = dashStore.tunnels.some(
+    (t) => t.enabled && (!t.online || t.target_down || t.quota_paused)
+  )
+  if (hasAbnormal || dashStore.connectionState === 'disconnected') return 'warn'
+  return 'ok'
+})
+
 function onResize() {
   winWidth.value = window.innerWidth
-}
-
-function onDocumentClick(ev: MouseEvent) {
-  if (!avatarMenuOpen.value) return
-  const target = ev.target as Node | null
-  if (avatarWrapRef.value && target && !avatarWrapRef.value.contains(target)) {
-    avatarMenuOpen.value = false
+  if (avatarDeckOpen.value) {
+    refreshAnchor()
   }
 }
 
-function onKeyDown(ev: KeyboardEvent) {
-  if (ev.key === 'Escape' && avatarMenuOpen.value) {
-    avatarMenuOpen.value = false
+function refreshAnchor() {
+  const el = avatarBtnRef.value
+  if (!el) return
+  const r = el.getBoundingClientRect()
+  avatarAnchor.value = {
+    top: r.top,
+    left: r.left,
+    right: r.right,
+    bottom: r.bottom,
+    width: r.width,
+    height: r.height,
   }
 }
 
 onMounted(() => {
   window.addEventListener('resize', onResize, { passive: true })
-  document.addEventListener('click', onDocumentClick)
-  document.addEventListener('keydown', onKeyDown)
   dashStore.startRealtime()
   if (authStore.isAdmin) {
     void updateStore.fetchStatus(true)
@@ -83,8 +99,6 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   window.removeEventListener('resize', onResize)
-  document.removeEventListener('click', onDocumentClick)
-  document.removeEventListener('keydown', onKeyDown)
   dashStore.stopRealtime()
 })
 
@@ -112,16 +126,21 @@ const menuOptions = computed<MenuOption[]>(() => {
   return items
 })
 
+// Symmetric 4-button floating glass Dock:
+// Admin: 仪表盘 / 创建隧道 / 隧道管理 / 系统设置
+// User:  仪表盘 / 创建隧道 / 隧道管理 / 用户资料
 const bottomNavItems = computed(() => {
-  const items = [
-    { key: 'dashboard', label: '仪表盘', icon: SpeedometerOutline },
-    { key: 'create', label: '创建隧道', icon: AddCircleOutline },
-    { key: 'tunnels', label: '隧道管理', icon: SwapHorizontalOutline },
+  const base = [
+    { key: 'dashboard', label: '仪表盘', icon: SpeedometerOutline, activeIcon: Speedometer },
+    { key: 'create', label: '创建隧道', icon: AddCircleOutline, activeIcon: AddCircle },
+    { key: 'tunnels', label: '隧道管理', icon: SwapHorizontalOutline, activeIcon: SwapHorizontal },
   ]
   if (authStore.isAdmin) {
-    items.push({ key: 'settings', label: '系统设置', icon: SettingsOutline })
+    base.push({ key: 'settings', label: '系统设置', icon: SettingsOutline, activeIcon: Settings })
+  } else {
+    base.push({ key: 'profile', label: '用户资料', icon: PersonOutline, activeIcon: Person })
   }
-  return items
+  return base
 })
 
 const activeKey = computed(() => {
@@ -129,6 +148,11 @@ const activeKey = computed(() => {
   if (name === 'user-detail') return 'settings'
   return name
 })
+
+const activeDockIndex = computed(() =>
+  bottomNavItems.value.findIndex((item) => item.key === activeKey.value)
+)
+
 const pageTitle = computed(() => String(route.meta.title || '仪表盘'))
 
 function handleSelectNav(key: string) {
@@ -137,19 +161,29 @@ function handleSelectNav(key: string) {
   }
 }
 
-function toggleAvatarMenu() {
-  avatarMenuOpen.value = !avatarMenuOpen.value
-}
-
-function goProfile() {
-  avatarMenuOpen.value = false
-  if (route.name !== 'profile') {
-    void router.push({ name: 'profile' })
+function toggleAvatarDeck() {
+  if (!avatarDeckOpen.value) {
+    refreshAnchor()
+    avatarDeckOpen.value = true
+  } else {
+    avatarDeckOpen.value = false
   }
 }
 
+function goRouteFromDeck(name: string) {
+  avatarDeckOpen.value = false
+  if (route.name !== name) {
+    void router.push({ name })
+  }
+}
+
+function openUpdateFromDeck() {
+  avatarDeckOpen.value = false
+  updateStore.openModal()
+}
+
 async function handleLogout() {
-  avatarMenuOpen.value = false
+  avatarDeckOpen.value = false
   dashStore.reset()
   await authStore.logout()
   message.success('已退出登录')
@@ -180,7 +214,7 @@ async function handleLogout() {
           <div class="brand-sub nfr-mono">{{ dashStore.info?.name || '本机节点' }}</div>
         </div>
       </div>
-      <nav aria-label="主导航">
+      <nav aria-label="主导航" class="sider-nav">
         <NMenu
           :value="activeKey"
           :collapsed="collapsed"
@@ -222,53 +256,32 @@ async function handleLogout() {
               </template>
             </NButton>
 
-            <div ref="avatarWrapRef" class="avatar-menu-wrap">
+            <div class="avatar-orb-wrap">
               <button
+                ref="avatarBtnRef"
                 type="button"
                 class="avatar-trigger"
-                :class="{ active: avatarMenuOpen }"
+                :class="{ active: avatarDeckOpen }"
                 aria-label="用户菜单"
-                :aria-expanded="avatarMenuOpen"
-                aria-haspopup="menu"
-                @click.stop="toggleAvatarMenu"
+                :aria-expanded="avatarDeckOpen"
+                aria-haspopup="dialog"
+                @click.stop="toggleAvatarDeck"
               >
-                <img
-                  v-if="authStore.user?.has_avatar && authStore.user?.avatar_url"
-                  :src="authStore.user.avatar_url"
-                  :alt="authStore.user.username"
-                  class="avatar-img"
+                <span class="avatar-inner">
+                  <img
+                    v-if="authStore.user?.has_avatar && authStore.user?.avatar_url"
+                    :src="authStore.user.avatar_url"
+                    :alt="authStore.user.username"
+                    class="avatar-img"
+                  />
+                  <span v-else class="avatar-fallback">{{ userInitial }}</span>
+                </span>
+                <span
+                  class="avatar-status-dot"
+                  :class="avatarStatusTone"
+                  aria-hidden="true"
                 />
-                <span v-else class="avatar-fallback">{{ userInitial }}</span>
               </button>
-
-              <Transition name="nfr-avatar-pop">
-                <div
-                  v-if="avatarMenuOpen"
-                  class="avatar-popover"
-                  role="menu"
-                  aria-label="账号选项"
-                >
-                  <button
-                    type="button"
-                    class="avatar-pop-item"
-                    role="menuitem"
-                    @click="goProfile"
-                  >
-                    <NIcon :size="16"><PersonOutline /></NIcon>
-                    <span>用户资料</span>
-                  </button>
-                  <div class="avatar-pop-sep" />
-                  <button
-                    type="button"
-                    class="avatar-pop-item danger"
-                    role="menuitem"
-                    @click="handleLogout"
-                  >
-                    <NIcon :size="16"><LogOutOutline /></NIcon>
-                    <span>退出登录</span>
-                  </button>
-                </div>
-              </Transition>
             </div>
           </div>
         </header>
@@ -285,12 +298,19 @@ async function handleLogout() {
       </NLayoutContent>
     </NLayout>
 
+    <!-- Restrained Liquid Glass Floating Capsule Dock (fixed symmetric 4 tabs) -->
     <nav
       v-if="!isDesktop"
       class="mobile-bottom-nav"
-      :style="{ gridTemplateColumns: `repeat(${bottomNavItems.length}, minmax(0, 1fr))` }"
+      :style="{
+        gridTemplateColumns: `repeat(${bottomNavItems.length}, minmax(0, 1fr))`,
+        '--dock-count': String(bottomNavItems.length),
+        '--dock-idx': String(Math.max(0, activeDockIndex)),
+        '--dock-visible': activeDockIndex >= 0 ? '1' : '0',
+      }"
       aria-label="底部导航"
     >
+      <span class="dock-slider" aria-hidden="true" />
       <button
         v-for="item in bottomNavItems"
         :key="item.key"
@@ -302,7 +322,7 @@ async function handleLogout() {
       >
         <span class="bottom-tab-icon">
           <NIcon :size="20">
-            <component :is="item.icon" />
+            <component :is="activeKey === item.key ? item.activeIcon : item.icon" />
           </NIcon>
           <span
             v-if="item.key === 'settings' && updateStore.hasUpdate"
@@ -314,6 +334,16 @@ async function handleLogout() {
       </button>
     </nav>
 
+    <AvatarDeck
+      :show="avatarDeckOpen"
+      :anchor="avatarAnchor"
+      @close="avatarDeckOpen = false"
+      @go-profile="goRouteFromDeck('profile')"
+      @go-tunnels="goRouteFromDeck('tunnels')"
+      @go-settings="goRouteFromDeck('settings')"
+      @open-update="openUpdateFromDeck"
+      @logout="handleLogout"
+    />
     <UpdateModal v-if="authStore.isAdmin" />
     <DbSetupModal />
   </NLayout>
@@ -329,6 +359,11 @@ async function handleLogout() {
   position: sticky;
   top: 0;
   height: 100vh;
+  background: var(--nfr-surface) !important;
+}
+
+.sider-nav {
+  padding: 6px 4px;
 }
 
 .sider-brand {
@@ -348,7 +383,7 @@ async function handleLogout() {
 .brand-mark {
   width: 32px;
   height: 32px;
-  border-radius: 8px;
+  border-radius: 9px;
   background: #ffffff;
   border: 1px solid var(--nfr-border);
   padding: 3px;
@@ -363,7 +398,7 @@ async function handleLogout() {
   width: 28px;
   height: 28px;
   padding: 2px;
-  border-radius: 7px;
+  border-radius: 8px;
 }
 
 .brand-logo-img {
@@ -398,13 +433,18 @@ async function handleLogout() {
   background: var(--nfr-canvas);
 }
 
+/* Frosted Liquid Glass Sticky Header */
 .app-header {
   position: sticky;
   top: 0;
   z-index: 25;
   height: 56px;
   padding: 0 24px;
-  background: var(--nfr-surface);
+  background: var(--nfr-glass-bg) !important;
+  backdrop-filter: blur(var(--nfr-glass-blur)) saturate(var(--nfr-glass-sat));
+  -webkit-backdrop-filter: blur(var(--nfr-glass-blur)) saturate(var(--nfr-glass-sat));
+  border-bottom: 1px solid var(--nfr-glass-border) !important;
+  box-shadow: inset 0 -1px 0 transparent;
 }
 
 .app-header.mobile {
@@ -452,39 +492,60 @@ async function handleLogout() {
   margin-right: 2px;
 }
 
-.avatar-menu-wrap {
+/* Top-Right Avatar Orb (triggers 3D AvatarDeck) */
+.avatar-orb-wrap {
   position: relative;
   display: inline-flex;
   align-items: center;
 }
 
 .avatar-trigger {
-  width: 34px;
-  height: 34px;
-  padding: 0;
+  position: relative;
+  width: 36px;
+  height: 36px;
+  padding: 2px;
   border-radius: 50%;
-  border: 1.5px solid var(--nfr-border);
-  background: var(--nfr-primary-soft);
+  border: 1.5px solid var(--nfr-glass-border);
+  background: var(--nfr-glass-bg-pill);
+  backdrop-filter: blur(12px) saturate(160%);
+  -webkit-backdrop-filter: blur(12px) saturate(160%);
+  box-shadow:
+    inset 0 1px 0 var(--nfr-glass-highlight),
+    0 4px 12px -4px rgba(15, 23, 42, 0.16);
   color: var(--nfr-primary);
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  overflow: hidden;
   cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
   transition:
-    border-color 180ms ease,
-    box-shadow 180ms ease,
-    transform 160ms ease;
+    border-color 200ms var(--nfr-ease-out),
+    box-shadow 240ms var(--nfr-ease-out),
+    transform 240ms var(--nfr-ease-spring);
 }
 
 .avatar-trigger:hover,
 .avatar-trigger.active {
   border-color: var(--nfr-primary);
-  box-shadow: 0 0 0 3px var(--nfr-primary-soft);
+  box-shadow:
+    inset 0 1px 0 var(--nfr-glass-highlight),
+    0 0 0 3px var(--nfr-primary-soft);
 }
 
 .avatar-trigger:active {
-  transform: scale(0.94);
+  transform: scale(0.9);
+  transition-duration: 90ms;
+}
+
+.avatar-inner {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  overflow: hidden;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--nfr-primary-soft);
 }
 
 .avatar-img {
@@ -495,74 +556,34 @@ async function handleLogout() {
 }
 
 .avatar-fallback {
-  font-size: 14px;
+  font-size: 13.5px;
   font-weight: 700;
   line-height: 1;
   user-select: none;
 }
 
-/* Compact top-right anchored micro-dropdown expanding subtly down-left */
-.avatar-popover {
+.avatar-status-dot {
   position: absolute;
-  top: calc(100% + 8px);
-  right: 0;
-  width: 152px;
-  padding: 5px;
-  border-radius: 10px;
-  border: 1px solid var(--nfr-border);
-  background: var(--nfr-surface);
-  box-shadow: 0 10px 28px rgba(15, 23, 42, 0.14);
-  transform-origin: top right;
-  z-index: 60;
+  right: -1px;
+  bottom: -1px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 2px solid var(--nfr-surface);
+  transition: background-color 200ms var(--nfr-ease-out);
 }
 
-.avatar-pop-item {
-  width: 100%;
-  min-height: 36px;
-  padding: 0 10px;
-  border: none;
-  border-radius: 7px;
-  background: transparent;
-  color: var(--nfr-text);
-  font-size: 13.5px;
-  font-family: inherit;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  cursor: pointer;
-  text-align: left;
-  transition: background-color 140ms ease, color 140ms ease;
+.avatar-status-dot.ok {
+  background: var(--nfr-online-text);
 }
 
-.avatar-pop-item:hover {
-  background: var(--nfr-subtle);
+.avatar-status-dot.warn {
+  background: var(--nfr-warn-text);
 }
 
-.avatar-pop-item.danger {
-  color: #dc2626;
-}
-
-.avatar-pop-item.danger:hover {
-  background: rgba(220, 38, 38, 0.08);
-}
-
-.avatar-pop-sep {
-  height: 1px;
-  margin: 4px 6px;
-  background: var(--nfr-border);
-}
-
-.nfr-avatar-pop-enter-active,
-.nfr-avatar-pop-leave-active {
-  transition:
-    opacity 160ms cubic-bezier(0.22, 1, 0.36, 1),
-    transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-.nfr-avatar-pop-enter-from,
-.nfr-avatar-pop-leave-to {
-  opacity: 0;
-  transform: scale(0.9) translate(4px, -6px);
+.avatar-status-dot.update {
+  background: var(--nfr-id-text);
+  box-shadow: 0 0 0 2px var(--nfr-id-bg);
 }
 
 .app-content {
@@ -577,24 +598,54 @@ async function handleLogout() {
 }
 
 .app-content.has-bottom-nav .content-container {
-  padding: 16px 14px calc(80px + env(safe-area-inset-bottom));
+  padding: 16px 14px calc(98px + env(safe-area-inset-bottom));
 }
 
+/* Floating Liquid Glass Capsule Dock (Mobile / Tablet) */
 .mobile-bottom-nav {
   position: fixed;
-  left: 0;
-  right: 0;
-  bottom: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: calc(12px + env(safe-area-inset-bottom));
+  width: min(calc(100vw - 24px), 420px);
   z-index: 30;
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  background: var(--nfr-surface);
-  border-top: 1px solid var(--nfr-border);
-  padding: 6px 8px calc(6px + env(safe-area-inset-bottom));
+  padding: 5px;
+  border-radius: 999px;
+  background: var(--nfr-glass-bg-pill);
+  backdrop-filter: blur(22px) saturate(var(--nfr-glass-sat));
+  -webkit-backdrop-filter: blur(22px) saturate(var(--nfr-glass-sat));
+  border: 1px solid var(--nfr-glass-border);
+  box-shadow:
+    inset 0 1px 0 var(--nfr-glass-highlight),
+    var(--nfr-glass-dock-shadow);
+}
+
+.dock-slider {
+  position: absolute;
+  top: 5px;
+  bottom: 5px;
+  left: 5px;
+  width: calc((100% - 10px) / var(--dock-count, 4));
+  border-radius: 999px;
+  background: var(--nfr-glass-pill-active);
+  border: 1px solid var(--nfr-glass-border);
+  box-shadow: inset 0 1px 0 var(--nfr-glass-highlight);
+  transform: translateX(calc(var(--dock-idx, 0) * 100%));
+  opacity: var(--dock-visible, 1);
+  pointer-events: none;
+  transition:
+    transform 360ms var(--nfr-ease-dock),
+    opacity 180ms var(--nfr-ease-out),
+    background-color 200ms var(--nfr-ease-out);
+  will-change: transform;
 }
 
 .bottom-tab {
-  min-height: 46px;
+  position: relative;
+  z-index: 1;
+  min-height: 48px;
   border: none;
   background: transparent;
   color: var(--nfr-text-secondary);
@@ -602,26 +653,24 @@ async function handleLogout() {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 3px;
+  gap: 2px;
   padding: 4px 2px;
   cursor: pointer;
-  border-radius: 8px;
+  border-radius: 999px;
   font-family: inherit;
   -webkit-tap-highlight-color: transparent;
   transition:
     color var(--nfr-dur-fast) var(--nfr-ease-out),
-    background-color var(--nfr-dur-base) var(--nfr-ease-out),
-    transform 220ms var(--nfr-ease-spring);
+    transform 240ms var(--nfr-ease-spring);
 }
 
 .bottom-tab:active {
-  transform: scale(0.92);
+  transform: scale(0.91);
   transition-duration: 90ms;
 }
 
 .bottom-tab.active {
   color: var(--nfr-primary);
-  background: var(--nfr-primary-soft);
   font-weight: 600;
 }
 
@@ -631,7 +680,7 @@ async function handleLogout() {
   align-items: center;
   justify-content: center;
   line-height: 1;
-  transition: transform 260ms var(--nfr-ease-spring);
+  transition: transform 280ms var(--nfr-ease-spring);
 }
 
 .menu-label-wrap {
@@ -656,11 +705,11 @@ async function handleLogout() {
 }
 
 .bottom-tab.active .bottom-tab-icon {
-  transform: translateY(-1px) scale(1.06);
+  transform: translateY(-1px) scale(1.08);
 }
 
 .bottom-tab-label {
-  font-size: 11px;
+  font-size: 10.5px;
   line-height: 1.1;
   white-space: nowrap;
 }

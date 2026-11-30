@@ -154,19 +154,32 @@ async function handleSubmit() {
   justify-content: center;
   padding: 20px 14px;
   position: relative;
-  background: var(--nfr-canvas);
+  overflow: hidden;
+  background:
+    radial-gradient(620px circle at 18% 12%, var(--nfr-primary-soft), transparent 65%),
+    radial-gradient(520px circle at 84% 88%, var(--nfr-id-bg), transparent 62%),
+    var(--nfr-canvas);
 }
 
 .login-theme-btn {
   position: fixed;
   top: 14px;
   right: 14px;
+  z-index: 5;
 }
 
 .login-card {
   width: 100%;
   max-width: 390px;
   padding: 28px 24px;
+  border-radius: 20px;
+  background: var(--nfr-glass-bg-strong);
+  backdrop-filter: blur(var(--nfr-glass-blur)) saturate(var(--nfr-glass-sat));
+  -webkit-backdrop-filter: blur(var(--nfr-glass-blur)) saturate(var(--nfr-glass-sat));
+  border: 1px solid var(--nfr-glass-border);
+  box-shadow:
+    inset 0 1px 0 var(--nfr-glass-highlight),
+    var(--nfr-glass-shadow);
 }
 
 .login-brand {
