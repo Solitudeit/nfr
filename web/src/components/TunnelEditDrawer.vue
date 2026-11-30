@@ -16,6 +16,7 @@ import {
   useMessage,
 } from 'naive-ui'
 import { APIError, apiRequest } from '@/api/client'
+import { useDashboardStore } from '@/stores/dashboard'
 import type { AllocateResponse, PortConflict, Tunnel } from '@/types/api'
 import { MAX_PORT_RANGE_SPAN, isPortRangeTunnel, parsePortRangeText } from '@/utils/format'
 
@@ -30,6 +31,12 @@ const emit = defineEmits<{
 }>()
 
 const message = useMessage()
+const dashStore = useDashboardStore()
+const portPool = computed<[number, number]>(() => {
+  const pr = dashStore.settings?.port_range || dashStore.info?.port_range
+  if (pr && pr[0] > 0 && pr[1] >= pr[0]) return [pr[0], pr[1]]
+  return [20000, 29999]
+})
 const saving = ref(false)
 const allocating = ref(false)
 const leaseID = ref('')
@@ -169,9 +176,11 @@ function handleLocalRangeInput(val: string) {
   }
   localRangeTouched.value = true
   // Keep remote span in sync with local span when user edits local port count
+  // (only if the resulting end stays within the server's configured port pool).
   if (!lr.error && !rr.error && rr.count !== lr.count) {
     const nextEnd = rr.start + lr.count - 1
-    if (nextEnd <= 65535) {
+    const [lo, hi] = portPool.value
+    if (rr.start >= lo && nextEnd <= hi) {
       form.remote_range = `${rr.start}-${nextEnd}`
     }
   }
@@ -397,11 +406,11 @@ async function handleSave() {
             </NFormItem>
           </div>
 
-          <NFormItem label="远程端口范围 *">
+          <NFormItem :label="`远程端口范围 *（端口池 ${portPool[0]}–${portPool[1]}）`">
             <div class="port-row">
               <NInput
                 v-model:value="form.remote_range"
-                placeholder="如 2333-2360（上限 100 端口）"
+                :placeholder="`端口池 ${portPool[0]}–${portPool[1]}`"
                 class="port-input nfr-mono"
               />
               <NButton secondary :loading="allocating" @click="handleAllocate">

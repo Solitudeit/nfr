@@ -8,7 +8,7 @@ NFR 服务端（`nfrs`）与客户端（`nfrc`）均原生支持 **TOML**（`.to
 
 | 端口 | 协议 | 用途 | 配置项 |
 | --- | --- | --- | --- |
-| `8443` | TCP | 控制通道 + Web 控制台（`/nfr/`）+ REST API | `control_listen`（必填） |
+| `8443` | TCP（开 QUIC 需加 UDP） | 控制通道 + Web 控制台（`/nfr/`）+ REST API | `control_listen`（必填） |
 | `80` | TCP | HTTP 域名分流 / ACME HTTP-01（可选） | `http_listen`，可设 `"off"` |
 | `443` | TCP | HTTPS SNI 分流 / ACME TLS-ALPN-01（可选） | `https_listen`，可设 `"off"` |
 | `20000-29999` | TCP / UDP | 隧道动态端口池 | `port_range` |

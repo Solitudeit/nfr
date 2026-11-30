@@ -80,6 +80,18 @@ const createdTunnel = ref<Tunnel | null>(null)
 const configModalOpen = ref(false)
 
 const serverDomain = computed(() => (dashStore.settings?.domain || '').trim())
+const portPool = computed<[number, number]>(() => {
+  const pr = dashStore.settings?.port_range || dashStore.info?.port_range
+  if (pr && pr[0] > 0 && pr[1] >= pr[0]) return [pr[0], pr[1]]
+  return [20000, 29999]
+})
+const portPoolLabel = computed(() => `${portPool.value[0]}–${portPool.value[1]}`)
+
+function inPortPool(start: number, end: number): boolean {
+  const [lo, hi] = portPool.value
+  return start >= lo && end <= hi
+}
+
 const httpUsesDomain = computed(
   () => mode.value === 'single' && form.type === 'http' && Boolean(serverDomain.value || form.primary_host.trim())
 )
@@ -216,17 +228,22 @@ function handleLocalRangeInput(val: string) {
   if (!parsed.error) {
     delete errors.local_range
     if (!remoteRangeTouched.value) {
-      form.remote_range = `${parsed.start}-${parsed.end}`
-      delete errors.remote_range
+      if (inPortPool(parsed.start, parsed.end)) {
+        form.remote_range = `${parsed.start}-${parsed.end}`
+        delete errors.remote_range
+      } else {
+        // Local port lies outside server's port pool: never auto-fill an illegal
+        // remote range; let the user click "获取空闲端口段" or enter a valid pool range.
+        form.remote_range = ''
+      }
       clearLease()
     } else {
-      // If user already had a remote range with a different span (e.g. clicked
-      // "获取空闲端口段" earlier), auto-adjust remote end to match local span
-      // instead of telling the user to shrink their local ports!
+      // If user already had a remote range inside the port pool with a different
+      // span, auto-adjust remote end to match local span (staying inside port pool).
       const curR = parsePortRangeText(form.remote_range)
       if (!curR.error && curR.count !== parsed.count) {
         const nextEnd = curR.start + parsed.count - 1
-        if (nextEnd <= 65535) {
+        if (inPortPool(curR.start, nextEnd)) {
           form.remote_range = `${curR.start}-${nextEnd}`
           delete errors.remote_range
         }
@@ -384,12 +401,13 @@ function validate(): boolean {
       }
     } else if (rr.error) {
       errors.remote_range = rr.error
+    } else if (!inPortPool(rr.start, rr.end)) {
+      errors.remote_range = `远程端口必须在服务端可用端口池 ${portPoolLabel.value} 内，请修改或点击「获取空闲端口段」`
     } else if (!lr.error && rr.count !== lr.count) {
       const suggestEnd = rr.start + lr.count - 1
-      errors.remote_range =
-        suggestEnd <= 65535
-          ? `远程端口数量（${rr.count} 个）需与本地端口数量（${lr.count} 个）一致，可点击「获取空闲端口段」分配 ${lr.count} 个端口，或改为 ${rr.start}-${suggestEnd}`
-          : `远程端口数量（${rr.count} 个）需与本地端口数量（${lr.count} 个）一致，请点击「获取空闲端口段」分配 ${lr.count} 个端口`
+      errors.remote_range = inPortPool(rr.start, suggestEnd)
+        ? `远程端口数量（${rr.count} 个）需与本地端口数量（${lr.count} 个）一致，可点击「获取空闲端口段」分配 ${lr.count} 个端口，或改为 ${rr.start}-${suggestEnd}`
+        : `远程端口数量（${rr.count} 个）需与本地端口数量（${lr.count} 个）一致，请点击「获取空闲端口段」在端口池 ${portPoolLabel.value} 内分配 ${lr.count} 个端口`
     } else if (!lrText && !rr.error) {
       // User only filled remote_range -> auto-match local_range
       form.local_range = `${rr.start}-${rr.end}`
@@ -726,13 +744,13 @@ function resetForAnother() {
                 <div class="local-range-label">
                   <span>远程端口范围 *</span>
                   <span
-                    v-if="!remoteRangeTouched && form.remote_range && parsedLocalRange && !parsedLocalRange.error"
+                    v-if="!remoteRangeTouched && form.remote_range && parsedLocalRange && !parsedLocalRange.error && inPortPool(parsedLocalRange.start, parsedLocalRange.end)"
                     class="sync-pill"
                   >
                     已自动匹配本地
                   </span>
                   <button
-                    v-else-if="remoteRangeTouched && parsedLocalRange && !parsedLocalRange.error && form.remote_range.trim() !== `${parsedLocalRange.start}-${parsedLocalRange.end}`"
+                    v-else-if="remoteRangeTouched && parsedLocalRange && !parsedLocalRange.error && inPortPool(parsedLocalRange.start, parsedLocalRange.end) && form.remote_range.trim() !== `${parsedLocalRange.start}-${parsedLocalRange.end}`"
                     type="button"
                     class="resync-btn"
                     @click="resyncRemoteToLocal"
@@ -745,7 +763,7 @@ function resetForAnother() {
                 <div class="remote-port-row">
                   <NInput
                     :value="form.remote_range"
-                    placeholder="自动匹配本地，或手动填如 2333-2360"
+                    :placeholder="`端口池 ${portPoolLabel}，手填或点右侧获取`"
                     clearable
                     class="port-stepper nfr-mono"
                     @update:value="handleRemoteRangeInput"
@@ -764,13 +782,19 @@ function resetForAnother() {
                     v-if="parsedRemoteRange && !parsedRemoteRange.error"
                     size="small"
                     :bordered="false"
-                    type="info"
+                    :type="inPortPool(parsedRemoteRange.start, parsedRemoteRange.end) ? 'info' : 'error'"
                     class="nfr-mono"
                   >
                     共 {{ parsedRemoteRange.count }} / {{ MAX_PORT_RANGE_SPAN }} 个端口
+                    {{ inPortPool(parsedRemoteRange.start, parsedRemoteRange.end) ? '' : `（超出端口池 ${portPoolLabel}）` }}
                   </NTag>
                   <span v-else class="field-hint">
-                    填多少端口即映射多少（上限 {{ MAX_PORT_RANGE_SPAN }} 个），点「获取空闲端口段」将按本地端口数分配空闲段
+                    <template v-if="parsedLocalRange && !parsedLocalRange.error && !inPortPool(parsedLocalRange.start, parsedLocalRange.end)">
+                      可用端口池 {{ portPoolLabel }}：点击「获取空闲端口段」将按本地 {{ parsedLocalRange.count }} 个端口自动分配
+                    </template>
+                    <template v-else>
+                      可用端口池 {{ portPoolLabel }}（上限 {{ MAX_PORT_RANGE_SPAN }} 个），可手填或点「获取空闲端口段」按本地端口数分配
+                    </template>
                   </span>
                 </div>
               </div>
